@@ -1,0 +1,7 @@
+dist/
+winres/
+rsrc_windows_*.syso
+terceiros/lame-darwin/
+terceiros/lame-linux/
+terceiros/lame-windows/
+.DS_Store

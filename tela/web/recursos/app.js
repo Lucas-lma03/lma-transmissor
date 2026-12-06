@@ -1,0 +1,275 @@
+// LMA Transmissor: tela. Todo texto vindo do programa (títulos, nomes de arquivo) entra por textContent.
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+let ultimo = null;          // último estado recebido
+let modoAtivar = false;     // tela de ativação aberta por pedido (já ativado)
+let entradasCarregadas = false;
+let encerrado = false;      // saiu pela janela: para de perguntar
+let ultimaListaEntradas = 0;
+
+async function api(caminho, corpo) {
+  const opcoes = { credentials: "same-origin", cache: "no-store", headers: { "X-LMA": "1" } };
+  if (corpo !== undefined) {
+    opcoes.method = "POST";
+    opcoes.headers["Content-Type"] = "application/json";
+    opcoes.body = JSON.stringify(corpo);
+  }
+  const r = await fetch(caminho, opcoes);
+  let dados = {};
+  try { dados = await r.json(); } catch (_) { /* sem corpo */ }
+  if (!r.ok) throw new Error(dados.erro || `erro ${r.status}`);
+  return dados;
+}
+
+// ---------- situação ----------
+const SITUACOES = {
+  no_ar:          { rotulo: "No ar",           tom: "ok",     desc: (e) => `Transmitindo desde ${hora(e.situacao_desde)}.` },
+  conectando:     { rotulo: "Conectando",      tom: "alerta", desc: () => "Ligando na LMA Digital Streaming." },
+  sem_conexao:    { rotulo: "Sem conexão",     tom: "erro",   desc: () => "Sem internet ou servidor fora do ar. O transmissor tenta de novo sozinho; não precisa fazer nada." },
+  senha_recusada: { rotulo: "Senha recusada",  tom: "erro",   desc: () => "A senha desta rádio foi trocada. Ative de novo com o código novo do painel." },
+  ocupada:        { rotulo: "Rádio ocupada",   tom: "alerta", desc: () => "Outro transmissor (ou o BUTT) já está ligado nesta rádio. Desligue o outro: este entra no ar sozinho em seguida." },
+  erro_servidor:  { rotulo: "Erro no servidor", tom: "erro",  desc: () => "O servidor da LMA recusou a conexão. O transmissor tenta de novo sozinho." },
+  sem_audio:      { rotulo: "Sem som",         tom: "alerta", desc: () => "A entrada de áudio parou de mandar som. Assim que voltar, a rádio volta ao ar sozinha." },
+  parado:         { rotulo: "Desligado",       tom: "neutro", desc: () => "" },
+};
+
+function hora(unix) {
+  if (!unix) return "—";
+  const d = new Date(unix * 1000);
+  const hoje = new Date();
+  const h = d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  if (d.toDateString() === hoje.toDateString()) return h;
+  return `${d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })} às ${h}`;
+}
+
+function texto(id, t) { const el = $(id); if (el.textContent !== t) el.textContent = t; }
+
+function tamanho(bytes) {
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 / 1024).toFixed(1).replace(".", ",")} MB`;
+  return `${(bytes / 1024 ** 3).toFixed(2).replace(".", ",")} GB`;
+}
+
+function medidor(barra, rotulo, db) {
+  const minimo = -60;
+  const v = Math.max(0, Math.min(1, (db - minimo) / -minimo));
+  $(barra).style.transform = `scaleX(${v.toFixed(3)})`;
+  texto(rotulo, db <= -89 ? "—" : `${Math.round(db)} dB`.replace("-0 dB", "0 dB"));
+}
+
+function mostrar(e) {
+  const ativando = !e.ativada || modoAtivar;
+  $("carregando").hidden = true;
+  $("tela-ativar").hidden = !ativando;
+  $("tela-painel").hidden = ativando;
+  $("voltar").hidden = !(e.ativada && modoAtivar);
+  if (ativando) return;
+
+  texto("radio", e.radio || "Rádio");
+  document.title = `${e.radio || "Rádio"} · LMA Transmissor`;
+
+  const s = SITUACOES[e.situacao] || SITUACOES.parado;
+  $("status").dataset.tom = s.tom;
+  texto("st-rotulo", s.rotulo);
+  texto("st-desc", s.desc(e));
+  const detalhe = e.situacao !== "no_ar" && e.erro ? `Detalhe: ${e.erro}` : "";
+  texto("st-detalhe", detalhe);
+  $("st-acao").hidden = e.situacao !== "senha_recusada";
+
+  texto("ouvintes", e.ouvintes < 0 ? "—" : String(e.ouvintes));
+  $("qualidade").firstChild.textContent = String(e.kbps || 96);
+
+  medidor("m-l", "m-l-db", e.nivel_l);
+  medidor("m-r", "m-r-db", e.nivel_r);
+  const semSinalHa = e.sem_sinal_desde ? e.agora - e.sem_sinal_desde : 0;
+  let aviso = "";
+  if (!e.entrada_ok) {
+    aviso = "A entrada de áudio não abriu. Confira se a placa de som está ligada ou escolha outra entrada.";
+  } else if (semSinalHa >= 5) {
+    aviso = `Sem som chegando na entrada há ${semSinalHa >= 120 ? Math.floor(semSinalHa / 60) + " min" : semSinalHa + " s"}. Confira a mesa e o cabo.`;
+    if (e.sistema === "windows" && e.entrada.tipo !== "loopback") {
+      aviso += " Se o som está tocando, veja em Configurações › Privacidade e segurança › Microfone se o acesso de aplicativos da área de trabalho está ligado.";
+    }
+  }
+  texto("m-aviso", aviso);
+  $("m-aviso").hidden = !aviso;
+  texto("entrada-erro", e.entrada_erro || "");
+
+  texto("t-titulo", e.titulo || "Sem título");
+  let tsit = "";
+  if (!e.arquivo_titulo) tsit = "Nenhum arquivo escolhido: a rádio vai sem o nome da música.";
+  else if (e.titulo_erro) tsit = e.titulo_erro;
+  else if (e.titulo && e.titulo_ok) tsit = "Enviado aos ouvintes.";
+  else if (e.titulo) tsit = "Aguardando a rádio entrar no ar para enviar.";
+  texto("t-situacao", tsit);
+  texto("t-arquivo", e.arquivo_titulo || "nenhum");
+  $("t-tirar").hidden = !e.arquivo_titulo;
+  $("t-reenviar").hidden = !e.arquivo_titulo;
+
+  texto("d-envio", e.endereco_envio ? `${e.endereco_envio} · 443 · SSL` : "—");
+  texto("d-formato", `MP3 ${e.kbps} kbps · ${((e.taxa_envio || 44100) / 1000).toString().replace(".", ",")} kHz · estéreo`);
+  texto("d-placa", e.taxa_aparelho ? `${e.entrada_nome} · ${e.taxa_aparelho} Hz` : e.entrada_nome);
+  texto("d-bytes", tamanho(e.bytes || 0));
+  texto("d-conexoes", String(e.conexoes || 0));
+  texto("d-titulos", `${e.titulos_ok} ok${e.titulos_falha ? ` · ${e.titulos_falha} com falha` : ""}`);
+  texto("d-ativado", e.ativado_em ? new Date(e.ativado_em).toLocaleString("pt-BR") : "—");
+  texto("d-versao", e.versao);
+
+  if (!entradasCarregadas || Date.now() - ultimaListaEntradas > 15000) carregarEntradas();
+}
+
+async function laco() {
+  if (encerrado) return;
+  try {
+    const e = await api("/api/estado");
+    ultimo = e;
+    $("sem-motor").hidden = true;
+    mostrar(e);
+  } catch (_) {
+    if (encerrado) return;
+    $("sem-motor").hidden = false;
+  }
+  setTimeout(laco, document.hidden ? 1500 : 250);
+}
+
+// ---------- entrada de áudio ----------
+async function carregarEntradas() {
+  entradasCarregadas = true;
+  ultimaListaEntradas = Date.now();
+  try {
+    const d = await api("/api/entradas");
+    const sel = $("entrada");
+    if (document.activeElement === sel) return;
+    sel.replaceChildren();
+    const padrao = new Option("Entrada padrão do sistema", "");
+    sel.add(padrao);
+    for (const x of d.entradas) {
+      const o = new Option(x.rotulo + (x.padrao ? " (padrão)" : ""), x.id);
+      o.dataset.tipo = x.tipo;
+      sel.add(o);
+    }
+    const atual = [...sel.options].find((o) => o.value === d.atual.id && (o.dataset.tipo || "") === (d.atual.tipo || ""));
+    sel.value = atual ? atual.value : "";
+    if (atual) atual.selected = true;
+  } catch (err) {
+    texto("entrada-erro", err.message);
+  }
+}
+
+$("entrada").addEventListener("change", async (ev) => {
+  const o = ev.target.selectedOptions[0];
+  texto("entrada-erro", "");
+  try {
+    await api("/api/entrada", { id: o.value, tipo: o.dataset.tipo || "" });
+  } catch (err) {
+    texto("entrada-erro", err.message);
+  }
+});
+
+// ---------- título ----------
+$("t-reenviar").addEventListener("click", () => api("/api/titulo/reenviar", {}).catch(() => {}));
+$("t-tirar").addEventListener("click", () => api("/api/titulo", { arquivo: "" }).catch(() => {}));
+$("t-escolher").addEventListener("click", () => { $("d-arquivo").showModal(); abrirPasta(""); });
+
+async function abrirPasta(caminho) {
+  texto("a-erro", "");
+  try {
+    const d = await api("/api/pastas?caminho=" + encodeURIComponent(caminho));
+    texto("a-caminho", d.caminho);
+    $("a-subir").disabled = !d.pai;
+    $("a-subir").onclick = () => d.pai && abrirPasta(d.pai);
+    const raizes = $("a-raizes");
+    raizes.replaceChildren(...d.raizes.map((r) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.textContent = r.nome; b.onclick = () => abrirPasta(r.caminho);
+      return b;
+    }));
+    const lista = $("a-itens");
+    lista.replaceChildren(...d.itens.map((it) => {
+      const li = document.createElement("li");
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = it.nome;
+      b.className = it.pasta ? "pasta" : (/\.(txt|log|xml|json|nfo)$/i.test(it.nome) ? "texto" : "outro");
+      b.onclick = () => (it.pasta ? abrirPasta(it.caminho) : escolherArquivo(it.caminho));
+      li.append(b);
+      return li;
+    }));
+    if (!d.itens.length) {
+      const li = document.createElement("li");
+      li.className = "miudo"; li.textContent = "Pasta vazia.";
+      lista.append(li);
+    }
+  } catch (err) {
+    texto("a-erro", err.message);
+  }
+}
+
+async function escolherArquivo(caminho) {
+  try {
+    await api("/api/titulo", { arquivo: caminho });
+    $("d-arquivo").close();
+  } catch (err) {
+    texto("a-erro", err.message);
+  }
+}
+
+// ---------- ativação ----------
+async function enviarForm(form, botao, erroId, caminho, corpo) {
+  texto(erroId, "");
+  botao.disabled = true;
+  const original = botao.textContent;
+  botao.textContent = "Conferindo…";
+  try {
+    await api(caminho, corpo);
+    modoAtivar = false;
+    form.reset();
+    entradasCarregadas = false;
+  } catch (err) {
+    texto(erroId, err.message);
+  } finally {
+    botao.disabled = false;
+    botao.textContent = original;
+  }
+}
+
+$("f-ativar").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  const codigo = $("codigo").value.trim();
+  if (!codigo) { texto("ativar-erro", "Digite o código."); $("codigo").focus(); return; }
+  enviarForm(ev.target, ev.submitter || ev.target.querySelector("button"), "ativar-erro", "/api/ativar", { codigo });
+});
+
+$("m-slug").addEventListener("input", (ev) => {
+  const s = ev.target.value.trim().toLowerCase();
+  texto("m-host", s ? `${s}.streaming.lmadigital.com.br` : "…streaming.lmadigital.com.br");
+});
+$("f-manual").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  const radio = $("m-radio").value.trim(), slug = $("m-slug").value.trim(), senha = $("m-senha").value;
+  if (!radio || !slug || !senha) { texto("manual-erro", "Preencha os três campos."); return; }
+  enviarForm(ev.target, ev.submitter || ev.target.querySelector("button"), "manual-erro", "/api/manual", { radio, slug, senha });
+});
+
+function abrirAtivacao() {
+  modoAtivar = true;
+  if (ultimo) mostrar(ultimo);
+  $("codigo").focus();
+}
+$("st-acao").addEventListener("click", abrirAtivacao);
+$("reativar").addEventListener("click", abrirAtivacao);
+$("voltar").addEventListener("click", () => { modoAtivar = false; if (ultimo) mostrar(ultimo); });
+
+// ---------- registros e saída ----------
+$("registros").addEventListener("click", () => api("/api/registros", {}).catch((err) => alert(err.message)));
+$("sair").addEventListener("click", () => $("d-sair").showModal());
+$("sair-sim").addEventListener("click", async () => {
+  encerrado = true;
+  try { await api("/api/sair", {}); } catch (_) { /* já saiu */ }
+  document.body.replaceChildren(Object.assign(document.createElement("p"), { className: "assinatura", textContent: "Transmissor encerrado. Pode fechar esta janela." }));
+  setTimeout(() => window.close(), 800);
+});
+document.querySelectorAll("[data-fechar]").forEach((b) => b.addEventListener("click", () => b.closest("dialog").close()));
+
+laco();

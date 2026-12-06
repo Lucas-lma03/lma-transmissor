@@ -1,0 +1,81 @@
+﻿; Instalador do LMA Transmissor (Windows 10/11, x64). Inno Setup 6, gratuito.
+; Instala só para o usuário (sem pedir administrador), em %LOCALAPPDATA%\Programs\LMA Transmissor,
+; com atalho no Menu Iniciar e na Inicialização (abre junto com o Windows, sem janela se já estiver ativado).
+; Compilar:  iscc /DVersao=0.1.0 /DOrigem=..\dist instalador\lma-transmissor.iss
+
+#ifndef Versao
+  #define Versao "0.0.0"
+#endif
+#ifndef Origem
+  #define Origem "..\dist"
+#endif
+
+[Setup]
+AppId={{6E2B7C1D-4F8A-4C59-9B0E-3A7D1F2C5E84}
+AppName=LMA Transmissor
+AppVersion={#Versao}
+AppVerName=LMA Transmissor {#Versao}
+AppPublisher=LMA Digital
+AppPublisherURL=https://lmadigital.com.br
+AppSupportURL=https://lmadigital.com.br
+AppCopyright=© 2026 LMA Digital
+VersionInfoVersion={#Versao}.0
+VersionInfoCompany=LMA Digital
+VersionInfoDescription=Instalador do LMA Transmissor
+VersionInfoProductName=LMA Transmissor
+DefaultDirName={localappdata}\Programs\LMA Transmissor
+DisableDirPage=yes
+DisableProgramGroupPage=yes
+DefaultGroupName=LMA Transmissor
+PrivilegesRequired=lowest
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0
+OutputDir={#Origem}
+OutputBaseFilename=LMA-Transmissor-Instalador-{#Versao}
+SetupIconFile=..\recursos\icone.ico
+; privacidade e mudanças no sistema, mostradas antes de instalar (exigência da SignPath Foundation)
+InfoBeforeFile=privacidade.txt
+UninstallDisplayIcon={app}\lma-transmissor.exe
+UninstallDisplayName=LMA Transmissor
+Compression=lzma2/max
+SolidCompression=yes
+WizardStyle=modern
+CloseApplications=no
+RestartApplications=no
+
+[Languages]
+Name: "ptbr"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
+
+[Tasks]
+Name: "atalhoarea"; Description: "Criar atalho na Área de Trabalho"; Flags: unchecked
+
+[Files]
+Source: "{#Origem}\lma-transmissor.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\licencas\*.txt"; DestDir: "{app}\licencas"; Flags: ignoreversion
+Source: "privacidade.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
+
+[Icons]
+Name: "{userprograms}\LMA Transmissor"; Filename: "{app}\lma-transmissor.exe"; Comment: "Transmissor da rádio para o LMA Digital Streaming"
+Name: "{userstartup}\LMA Transmissor"; Filename: "{app}\lma-transmissor.exe"; Parameters: "--inicio"; Comment: "Liga o transmissor junto com o Windows"
+Name: "{userdesktop}\LMA Transmissor"; Filename: "{app}\lma-transmissor.exe"; Tasks: atalhoarea
+
+[Run]
+Filename: "{app}\lma-transmissor.exe"; Description: "Abrir o LMA Transmissor"; Flags: nowait postinstall
+
+[UninstallRun]
+Filename: "{app}\lma-transmissor.exe"; Parameters: "--encerrar"; Flags: waituntilterminated runhidden; RunOnceId: "EncerrarTransmissor"
+
+[Code]
+// Atualização: fecha a cópia que estiver rodando, de forma limpa, antes de trocar o programa.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Codigo: Integer;
+  Exe: String;
+begin
+  Result := '';
+  Exe := ExpandConstant('{app}\lma-transmissor.exe');
+  if FileExists(Exe) then
+    Exec(Exe, '--encerrar', '', SW_HIDE, ewWaitUntilTerminated, Codigo);
+end;

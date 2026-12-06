@@ -1,0 +1,28 @@
+LMA Transmissor
+© 2026 LMA Digital (lmadigital.com.br) · contato@lmadigital.com.br
+
+O LMA Transmissor é um programa de código aberto da LMA Digital, sob a licença MIT (arquivo LICENSE),
+para as rádios do LMA Digital Streaming. Código-fonte: https://github.com/Lucas-lma03/lma-transmissor
+Ele usa os componentes de código aberto abaixo, cada um sob a própria licença (textos completos nesta pasta).
+
+1. LAME 3.100 (codificador MP3) · GNU Library General Public License, versão 2 (LAME-LGPL-2.txt)
+   Projeto: https://lame.sourceforge.io (antigo www.mp3dev.org). Usado sem nenhuma modificação.
+   O LAME entra no programa como biblioteca estática (libmp3lame.a), compilada do código original
+   lame-3.100.tar.gz. Conforme a LGPL (seção 6), a LMA Digital oferece, por pelo menos três anos a contar
+   de cada entrega, a quem recebeu o programa: o código-fonte do LAME 3.100 usado e os arquivos-objeto
+   do LMA Transmissor necessários para religar o programa com outra versão do LAME, pelo custo de envio.
+   Pedidos: contato@lmadigital.com.br. O código completo também está no endereço acima.
+
+2. miniaudio (captura de áudio) · domínio público ou MIT-0, à escolha (miniaudio-dominio-publico-ou-MIT-0.txt)
+   https://miniaud.io
+3. malgo (ligação do miniaudio com Go) · The Unlicense, domínio público (malgo-Unlicense.txt)
+   https://github.com/gen2brain/malgo
+4. fyne.io/systray (ícone na bandeja) · Apache License 2.0 (systray-Apache-2.0.txt)
+   https://github.com/fyne-io/systray
+5. godbus/dbus (Linux) · BSD de 2 cláusulas (godbus-BSD-2.txt)
+6. golang.org/x/sys · BSD de 3 cláusulas (golang-x-sys-BSD-3.txt)
+7. Linguagem Go e biblioteca padrão · BSD de 3 cláusulas (Go-BSD-3.txt)
+8. Fontes Unbounded, Instrument Sans e Martian Mono · SIL Open Font License 1.1
+   (fonte-Unbounded-OFL-1.1.txt, fonte-InstrumentSans-OFL-1.1.txt, fonte-MartianMono-OFL-1.1.txt)
+
+A marca e o logo da LMA Digital não fazem parte de nenhuma licença acima e não podem ser usados sem autorização.

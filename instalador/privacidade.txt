@@ -1,0 +1,22 @@
+﻿LMA Transmissor: privacidade e o que muda no seu computador
+
+O QUE O PROGRAMA FAZ
+O LMA Transmissor leva o áudio da rádio (a entrada de som escolhida no programa) ao servidor de streaming da rádio no LMA Digital Streaming, para os ouvintes do site e dos aplicativos.
+
+O QUE ELE ENVIA PELA INTERNET (e só isso)
+- O áudio da entrada de som escolhida, em MP3, e o nome da música (lido do arquivo de "tocando agora" que você escolher), para o servidor da rádio que você ativou.
+- O código de ativação, o nome deste computador, a versão do programa e o sistema, para o painel da LMA Digital (painel.lmadigital.com.br), só quando você ativa o programa.
+- Para mostrar os ouvintes, ele consulta a página pública de status da sua rádio.
+Este programa não transfere nenhuma informação a outros sistemas em rede, a não ser quando pedido pelo usuário ou por quem o instala ou opera. Não há propaganda, rastreamento nem estatística de uso.
+
+O QUE FICA NO SEU COMPUTADOR
+- Programa em %LOCALAPPDATA%\Programs\LMA Transmissor (instalação só para o seu usuário, sem pedir administrador).
+- Configuração e registros em %APPDATA%\LMA Transmissor. A senha de envio fica protegida pelo Windows (só o seu usuário, neste computador, consegue abrir).
+- Atalho no Menu Iniciar e na Inicialização: o transmissor abre junto com o Windows para a rádio não sair do ar. Enquanto transmite, ele impede o computador de entrar em suspensão.
+- A janela do programa é servida só para este computador (127.0.0.1) e aberta no Microsoft Edge ou no Google Chrome em modo de aplicativo.
+
+COMO REMOVER
+Configurações do Windows > Aplicativos > LMA Transmissor > Desinstalar. O programa é fechado e removido.
+
+Código aberto: https://github.com/Lucas-lma03/lma-transmissor
+Contato: contato@lmadigital.com.br

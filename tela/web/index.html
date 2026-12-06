@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>LMA Transmissor</title>
+<link rel="icon" href="/recursos/icone.png">
+<link rel="preload" href="/recursos/fontes/instrument-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/recursos/fontes/unbounded-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/recursos/app.css">
+<script src="/recursos/app.js" defer></script>
+</head>
+<body>
+<header>
+  <div id="sem-motor" class="faixa" role="status" hidden>Reconectando ao transmissor…</div>
+  <div class="topo">
+    <img src="/recursos/logo.svg" alt="LMA Digital" class="logo" width="122" height="24">
+    <span class="etiqueta">Transmissor</span>
+  </div>
+</header>
+
+<main id="carregando" class="conteudo"><p class="miudo">Abrindo…</p></main>
+
+<!-- Ativação: primeira vez, ou quando a senha da rádio muda -->
+<main id="tela-ativar" class="conteudo" hidden>
+  <h1>Ativar o transmissor</h1>
+  <p>Digite o código de ativação que aparece no painel da sua rádio.</p>
+  <form id="f-ativar" class="cartao" novalidate>
+    <label for="codigo">Código de ativação</label>
+    <input id="codigo" name="codigo" class="mono" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="40" placeholder="LMA-XXXX-XXXX" required>
+    <button type="submit" class="primario">Ativar</button>
+    <p id="ativar-erro" class="erro" role="alert"></p>
+  </form>
+  <details class="cartao manual">
+    <summary>Configuração manual (equipe LMA)</summary>
+    <form id="f-manual" novalidate>
+      <label for="m-radio">Nome da rádio</label>
+      <input id="m-radio" autocomplete="off" maxlength="80" required>
+      <label for="m-slug">Endereço da rádio</label>
+      <input id="m-slug" class="mono" autocomplete="off" spellcheck="false" maxlength="40" placeholder="ex.: exemplo" required>
+      <p class="miudo">Envio em <span class="mono" id="m-host">…streaming.lmadigital.com.br</span></p>
+      <label for="m-senha">Senha de envio</label>
+      <input id="m-senha" type="password" autocomplete="off" maxlength="256" required>
+      <button type="submit" class="primario">Salvar e conectar</button>
+      <p id="manual-erro" class="erro" role="alert"></p>
+    </form>
+  </details>
+  <button id="voltar" type="button" class="secundario" hidden>Voltar</button>
+</main>
+
+<!-- Painel: rádio ativada -->
+<main id="tela-painel" class="conteudo" hidden>
+  <h1 id="radio">Rádio</h1>
+
+  <section class="cartao status" id="status" data-tom="neutro" aria-live="polite">
+    <div class="selo"><span class="ponto" aria-hidden="true"></span><span id="st-rotulo">…</span></div>
+    <p id="st-desc"></p>
+    <p id="st-detalhe" class="miudo"></p>
+    <button id="st-acao" type="button" class="primario" hidden>Ativar com o código novo</button>
+  </section>
+
+  <div class="numeros">
+    <section class="cartao numero">
+      <h2>Ouvintes agora</h2>
+      <p id="ouvintes" class="mono grande">—</p>
+    </section>
+    <section class="cartao numero">
+      <h2>Qualidade</h2>
+      <p id="qualidade" class="mono grande">96<small> kbps</small></p>
+    </section>
+  </div>
+
+  <section class="cartao">
+    <h2>Som da entrada</h2>
+    <div class="medidor"><span class="canal" aria-hidden="true">E</span><div class="barra"><i id="m-l"></i></div><span id="m-l-db" class="mono db">—</span></div>
+    <div class="medidor"><span class="canal" aria-hidden="true">D</span><div class="barra"><i id="m-r"></i></div><span id="m-r-db" class="mono db">—</span></div>
+    <p id="m-aviso" class="aviso" hidden></p>
+    <label for="entrada">Entrada de áudio</label>
+    <select id="entrada"><option value="">Entrada padrão do sistema</option></select>
+    <p id="entrada-erro" class="erro" role="alert"></p>
+  </section>
+
+  <section class="cartao">
+    <h2>Tocando agora</h2>
+    <p id="t-titulo" class="musica">—</p>
+    <p id="t-situacao" class="miudo"></p>
+    <p class="miudo arquivo">Arquivo: <span id="t-arquivo" class="mono">nenhum</span></p>
+    <div class="botoes">
+      <button id="t-escolher" type="button" class="secundario">Escolher arquivo</button>
+      <button id="t-reenviar" type="button" class="secundario">Reenviar título</button>
+      <button id="t-tirar" type="button" class="link" hidden>Não usar arquivo</button>
+    </div>
+  </section>
+
+  <details class="cartao detalhes">
+    <summary>Detalhes</summary>
+    <dl>
+      <dt>Envio</dt><dd id="d-envio" class="mono">—</dd>
+      <dt>Formato</dt><dd id="d-formato" class="mono">—</dd>
+      <dt>Placa de som</dt><dd id="d-placa" class="mono">—</dd>
+      <dt>Enviado nesta sessão</dt><dd id="d-bytes" class="mono">—</dd>
+      <dt>Conexões</dt><dd id="d-conexoes" class="mono">—</dd>
+      <dt>Títulos enviados</dt><dd id="d-titulos" class="mono">—</dd>
+      <dt>Ativado em</dt><dd id="d-ativado" class="mono">—</dd>
+      <dt>Versão</dt><dd id="d-versao" class="mono">—</dd>
+    </dl>
+    <div class="botoes">
+      <button id="registros" type="button" class="secundario">Abrir registros</button>
+      <button id="reativar" type="button" class="secundario">Ativar com outro código</button>
+    </div>
+  </details>
+
+  <footer class="rodape">
+    <p class="miudo">Pode fechar esta janela: a rádio continua no ar. O transmissor fica no ícone perto do relógio.</p>
+    <button id="sair" type="button" class="perigo">Sair e tirar a rádio do ar</button>
+  </footer>
+</main>
+
+<footer class="assinatura">LMA Digital Streaming</footer>
+
+<dialog id="d-sair" aria-labelledby="d-sair-t">
+  <h2 id="d-sair-t">Tirar a rádio do ar?</h2>
+  <p>Os ouvintes vão para a reserva até o transmissor ser aberto de novo.</p>
+  <div class="botoes">
+    <button type="button" class="secundario" data-fechar>Cancelar</button>
+    <button type="button" id="sair-sim" class="perigo">Sair e tirar do ar</button>
+  </div>
+</dialog>
+
+<dialog id="d-arquivo" aria-labelledby="d-arquivo-t" class="largo">
+  <h2 id="d-arquivo-t">Arquivo de "tocando agora"</h2>
+  <p class="miudo">Escolha o arquivo de texto que o programa da rádio atualiza a cada música.</p>
+  <div id="a-raizes" class="raizes"></div>
+  <p class="caminho"><button id="a-subir" type="button" class="secundario mini" aria-label="Subir uma pasta">↑</button><span id="a-caminho" class="mono"></span></p>
+  <ul id="a-itens" class="itens"></ul>
+  <p id="a-erro" class="erro" role="alert"></p>
+  <div class="botoes"><button type="button" class="secundario" data-fechar>Cancelar</button></div>
+</dialog>
+</body>
+</html>

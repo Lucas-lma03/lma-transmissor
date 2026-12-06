@@ -1,0 +1,173 @@
+# LMA Transmissor: compila tudo a partir deste repositório (inclusive o LAME, do pacote original), testa,
+# passa o Microsoft Defender com as assinaturas do dia no .exe e no instalador, instala → liga → desinstala
+# num Windows de verdade e, numa etiqueta v*, publica a versão em Releases com nomes fixos
+# (…/releases/latest/download/LMA-Transmissor-Instalador.exe). Nenhum segredo e nenhum servidor de rádio aqui.
+name: transmissor
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore: ["**/*.md"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: transmissor-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compilar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - name: LAME 3.100 do código-fonte (terceiros/lame-3.100.tar.gz)
+        run: |
+          # mesmo pacote publicado pelo projeto LAME (lame.sourceforge.io)
+          echo "ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e  terceiros/lame-3.100.tar.gz" | sha256sum -c
+          ZIG="$(command -v zig)" TRABALHO="$RUNNER_TEMP/lame" ./ferramentas/lame-compilar.sh
+          ls -la terceiros/lame-windows/lib terceiros/lame-linux/lib
+      - name: Ferramentas (go-winres)
+        run: go install github.com/tc-hib/go-winres@v0.3.3
+      - name: Testes (go test)
+        run: CGO_ENABLED=1 go test ./...
+      - name: Compilar
+        env:
+          CC_WINDOWS: ${{ runner.temp }}/lame/bin/cc-windows
+          CC_LINUX: ${{ runner.temp }}/lame/bin/cc-linux
+        run: ./ferramentas/compilar.sh
+      - name: Versão do Linux
+        run: ./dist/lma-transmissor-linux --versao
+      - uses: actions/upload-artifact@v4
+        with:
+          name: transmissor-dist
+          path: |
+            dist/lma-transmissor.exe
+            dist/lma-transmissor-linux-*.tar.gz
+          retention-days: 30
+
+  windows:
+    needs: compilar
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: transmissor-dist
+          path: dist
+      - name: Instalador (Inno Setup)
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Host }
+          $v = (Select-String -Path envio/envio.go -Pattern '^var Versao = "(.*)"$').Matches[0].Groups[1].Value
+          & $iscc /Q "/DVersao=$v" "/DOrigem=..\dist" instalador\lma-transmissor.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          "VERSAO=$v" >> $env:GITHUB_ENV
+          Get-ChildItem dist | Format-Table Name, Length
+      - name: Microsoft Defender com assinaturas do dia
+        run: |
+          $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          & $mp -SignatureUpdate | Out-Host
+          Get-MpComputerStatus | Select-Object AMServiceEnabled, AntivirusEnabled, AntivirusSignatureVersion, AntivirusSignatureLastUpdated | Format-List | Out-Host
+          $ameaca = $false
+          foreach ($f in @("dist\lma-transmissor.exe", "dist\LMA-Transmissor-Instalador-$env:VERSAO.exe")) {
+            $p = (Resolve-Path $f).Path
+            & $mp -Scan -ScanType 3 -File $p -DisableRemediation | Out-Host
+            $c = $LASTEXITCODE
+            "$f -> código $c (0 = limpo, 2 = ameaça)"
+            if ($c -eq 2) { $ameaca = $true } elseif ($c -ne 0) { "Defender não conseguiu examinar (código $c)"; exit 1 }
+          }
+          if ($ameaca) { Get-MpThreatDetection | Format-List | Out-Host; "DEFENDER ACUSOU AMEAÇA: não publicar"; exit 1 }
+      - name: Versão no Windows
+        run: |
+          $exe = (Resolve-Path dist\lma-transmissor.exe).Path
+          $p = Start-Process $exe -ArgumentList "--versao" -NoNewWindow -RedirectStandardOutput v.txt -PassThru
+          if (-not $p.WaitForExit(30000)) { "o programa não respondeu"; exit 1 }
+          Get-Content v.txt
+          if (-not (Select-String -Path v.txt -Pattern "LMA Transmissor $env:VERSAO")) { "versão errada"; exit 1 }
+      - name: Instalar → ligar → conferir → desinstalar (silencioso)
+        run: |
+          $inst = (Resolve-Path "dist\LMA-Transmissor-Instalador-$env:VERSAO.exe").Path
+          # Sem -Wait: no PowerShell ele espera também os filhos, e o instalador deixa o transmissor aberto.
+          $p = Start-Process $inst -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -PassThru
+          if (-not $p.WaitForExit(180000)) { "o instalador não terminou em 3 min"; exit 1 }
+          if ($p.ExitCode -ne 0) { "o instalador saiu com código $($p.ExitCode)"; exit 1 }
+          $pasta = "$env:LOCALAPPDATA\Programs\LMA Transmissor"
+          $app = "$pasta\lma-transmissor.exe"
+          foreach ($f in @($app, "$pasta\privacidade.txt", "$pasta\LICENSE.txt", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\LMA Transmissor.lnk")) {
+            if (-not (Test-Path $f)) { "faltou: $f"; exit 1 }
+          }
+          $i = $null
+          for ($k = 0; $k -lt 30 -and -not $i; $k++) { Start-Sleep 1; if (Test-Path "$env:APPDATA\LMA Transmissor\instancia.json") { $i = Get-Content "$env:APPDATA\LMA Transmissor\instancia.json" -Raw | ConvertFrom-Json } }
+          if (-not $i) { "o transmissor não ligou depois de instalar"; exit 1 }
+          $r = $null
+          for ($k = 0; $k -lt 20 -and -not $r; $k++) { Start-Sleep 1; try { $r = Invoke-RestMethod -Uri "http://127.0.0.1:$($i.porta)/api/estado" -Headers @{ Authorization = "Bearer $($i.token)" } } catch {} }
+          if (-not $r) { "o motor não respondeu"; exit 1 }
+          "motor respondeu: versão $($r.versao), ativada=$($r.ativada), sistema=$($r.sistema)"
+          # o desinstalador se copia para a pasta temporária e continua de lá: esperar o programa sumir
+          $u = Start-Process "$pasta\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -PassThru
+          [void]$u.WaitForExit(60000)
+          for ($k = 0; $k -lt 60 -and (Test-Path $app); $k++) { Start-Sleep 1 }
+          Start-Sleep 2
+          if (Get-Process lma-transmissor -ErrorAction SilentlyContinue) { "processo ficou rodando depois de desinstalar"; exit 1 }
+          if (Test-Path $app) { "programa não foi removido"; exit 1 }
+          Get-Content "$env:APPDATA\LMA Transmissor\registros\guardiao.log" -ErrorAction SilentlyContinue
+          "instalar, ligar e desinstalar: ok"
+      # Quando a SignPath Foundation aprovar: assinar aqui o .exe e o instalador (signpath/github-action-submit-signing-request)
+      # e repetir a varredura do Defender nos arquivos assinados.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: transmissor-windows
+          path: dist/LMA-Transmissor-Instalador-*.exe
+          retention-days: 30
+
+  publicar:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: baixado
+          merge-multiple: true
+      - name: Conferir etiqueta × versão e montar os arquivos
+        run: |
+          V=$(sed -nE 's/^var Versao = "(.*)"$/\1/p' envio/envio.go)
+          [ "v$V" = "$GITHUB_REF_NAME" ] || { echo "etiqueta $GITHUB_REF_NAME diferente da versão $V"; exit 1; }
+          mkdir pub
+          cp "baixado/LMA-Transmissor-Instalador-$V.exe" pub/LMA-Transmissor-Instalador.exe
+          cp "baixado/lma-transmissor-linux-$V.tar.gz" pub/lma-transmissor-linux.tar.gz
+          (cd pub && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          echo "V=$V" >> "$GITHUB_ENV"
+      - name: Publicar em Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notas.md <<EOF
+          LMA Transmissor $V para Windows 10/11 (x64) e Linux (x64).
+
+          - **Windows:** baixe \`LMA-Transmissor-Instalador.exe\` e instale (sem administrador).
+          - **Linux:** \`tar xzf lma-transmissor-linux.tar.gz && cd lma-transmissor-linux-* && ./instalar.sh\`
+          - Compilado por esta esteira a partir da etiqueta $GITHUB_REF_NAME; programa e instalador examinados pelo Microsoft Defender com as assinaturas do dia.
+          - Somas de conferência em \`SHA256SUMS.txt\`.
+          EOF
+          gh release create "$GITHUB_REF_NAME" pub/* --title "LMA Transmissor $V" --notes-file notas.md
