@@ -161,7 +161,7 @@ func erroDaCentral(status int, dados []byte) error {
 	case status == 400 || status == 404:
 		return errors.New("código não encontrado. Confira as letras e os números")
 	case status == 410:
-		return errors.New("este código já foi usado ou venceu. Gere um novo no painel da rádio")
+		return errors.New("este código já foi usado ou venceu. Peça um código novo à LMA Digital")
 	case status == 429:
 		return errors.New("muitas tentativas seguidas. Espere alguns minutos e tente de novo")
 	case status >= 500:

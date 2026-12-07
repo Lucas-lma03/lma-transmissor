@@ -11,7 +11,7 @@ Ele tem só o necessário para transmitir com qualidade e sem parar:
 - **reconecta sozinho** (percebe a queda da internet em 8 s e volta assim que a rede volta), liga junto com o sistema e impede a suspensão enquanto transmite;
 - fica no **ícone perto do relógio** (verde no ar, amarelo em alerta, vermelho fora) e mostra situação, ouvintes agora, medidores de som e o título atual.
 
-O transmissor só fala com servidores do LMA Digital Streaming (`*.streaming.lmadigital.com.br`). Ele é ativado com um **código de ativação** do painel da rádio, que entrega o endereço e a senha de envio; o operador não digita senha.
+O transmissor só fala com servidores do LMA Digital Streaming (`*.streaming.lmadigital.com.br`). Ele é ativado com um **código de ativação** que a equipe da LMA Digital passa para a rádio, que entrega o endereço e a senha de envio; o operador não digita senha.
 
 ## Baixar
 Na página [Releases](https://github.com/Lucas-lma03/lma-transmissor/releases):
