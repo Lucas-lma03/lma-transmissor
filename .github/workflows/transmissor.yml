@@ -119,6 +119,27 @@ jobs:
           for ($k = 0; $k -lt 20 -and -not $r; $k++) { Start-Sleep 1; try { $r = Invoke-RestMethod -Uri "http://127.0.0.1:$($i.porta)/api/estado" -Headers @{ Authorization = "Bearer $($i.token)" } } catch {} }
           if (-not $r) { "o motor não respondeu"; exit 1 }
           "motor respondeu: versão $($r.versao), ativada=$($r.ativada), sistema=$($r.sistema)"
+          # Arquivo do título em outro computador pelo caminho \\PC\pasta (desde a 0.1.2). Aqui a "rede" é uma
+          # pasta compartilhada só para leitura no próprio Windows da esteira, lida por \\localhost\rds-teste.
+          $h = @{ Authorization = "Bearer $($i.token)"; "X-LMA" = "1" }
+          $base = "http://127.0.0.1:$($i.porta)"
+          $rds = Join-Path $env:RUNNER_TEMP "rds"
+          New-Item -ItemType Directory -Force $rds | Out-Null
+          [IO.File]::WriteAllText((Join-Path $rds "RDS.txt"), "Artista Rede`r`nMusica Rede`r`n", [Text.UTF8Encoding]::new($false))
+          New-SmbShare -Name "rds-teste" -Path $rds -ReadAccess "Everyone" | Out-Null
+          $unc = "\\localhost\rds-teste"
+          $l = Invoke-RestMethod -Uri "$base/api/pastas?caminho=$([uri]::EscapeDataString($unc))" -Headers $h
+          "pasta da rede aberta: $($l.caminho) -> $(($l.itens | ForEach-Object nome) -join ', ')"
+          if (-not ($l.itens | Where-Object nome -eq "RDS.txt")) { "a pasta da rede não mostrou o RDS.txt"; exit 1 }
+          $null = Invoke-RestMethod -Method Post -Uri "$base/api/titulo" -Headers $h -ContentType "application/json" -Body (@{ arquivo = "$unc\RDS.txt" } | ConvertTo-Json)
+          $t = $null
+          for ($k = 0; $k -lt 15 -and $t -ne "Artista Rede - Musica Rede"; $k++) { Start-Sleep 1; $t = (Invoke-RestMethod -Uri "$base/api/estado" -Headers $h).titulo }
+          "título lido pela pasta da rede: $t"
+          if ($t -ne "Artista Rede - Musica Rede") { "o título não veio pela pasta da rede"; exit 1 }
+          $e = Invoke-RestMethod -Uri "$base/api/pastas?caminho=$([uri]::EscapeDataString('\\PC-QUE-NAO-EXISTE-LMA\RDS'))" -Headers $h -SkipHttpErrorCheck -StatusCodeVariable sc
+          if ($sc -ne 400 -or $e.erro -notmatch "outro computador") { "faltou a dica da pasta da rede (HTTP $sc)"; exit 1 }
+          "pasta da rede inexistente: dica certa (HTTP $sc)"
+          Remove-SmbShare -Name "rds-teste" -Force
           # o desinstalador se copia para a pasta temporária e continua de lá: esperar o programa sumir
           $u = Start-Process "$pasta\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -PassThru
           [void]$u.WaitForExit(60000)

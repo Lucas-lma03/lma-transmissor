@@ -32,7 +32,7 @@ import (
 var raizesPEM []byte
 
 // Versao entra no User-Agent (o painel mostra qual versão cada rádio usa).
-var Versao = "0.1.1"
+var Versao = "0.1.2"
 
 // Destino é para onde vai o áudio de uma rádio.
 type Destino struct {

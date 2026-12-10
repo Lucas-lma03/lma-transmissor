@@ -65,7 +65,8 @@ type Motor struct {
 	taxaAparelho  int
 	titulo        string
 	tituloOk      bool
-	tituloErro    string
+	tituloErro    string // erro do envio do título ao servidor
+	arquivoErro   string // erro da leitura do arquivo (some sozinho quando a leitura volta)
 	semSinalDesde time.Time
 	ouvintes      int
 
@@ -352,13 +353,7 @@ func (m *Motor) laçoTitulo(ctx context.Context) {
 			leitor.Trocar(m.Config().ArquivoTitulo)
 			enviado = ""
 		}
-		atual, _ := leitor.Ler()
-		m.mu.Lock()
-		m.titulo = atual
-		if leitor.Erro != "" {
-			m.tituloErro = leitor.Erro
-		}
-		m.mu.Unlock()
+		atual := m.atualizarTitulo(&leitor)
 		if atual == "" {
 			continue
 		}
@@ -460,6 +455,16 @@ func contarOuvintes(ctx context.Context, cli *http.Client, u string) int {
 	return total
 }
 
+// atualizarTitulo lê o arquivo de "tocando agora" e guarda o título e o erro de leitura para a tela.
+func (m *Motor) atualizarTitulo(leitor *titulo.Leitor) string {
+	atual, _ := leitor.Ler()
+	m.mu.Lock()
+	m.titulo = atual
+	m.arquivoErro = leitor.Erro
+	m.mu.Unlock()
+	return atual
+}
+
 // ---------- estado ----------
 
 func (m *Motor) Estado() Estado {
@@ -472,7 +477,7 @@ func (m *Motor) Estado() Estado {
 		Entrada: m.cfg.Entrada, EntradaNome: m.cfg.Entrada.Rotulo(), EntradaOk: m.entradaOk, EntradaErro: m.entradaErro,
 		TaxaAparelho: m.taxaAparelho,
 		NivelL:       math.Float64frombits(m.nivelL.Load()), NivelR: math.Float64frombits(m.nivelR.Load()),
-		Titulo: m.titulo, TituloOk: m.tituloOk, TituloErro: m.tituloErro, ArquivoTitulo: m.cfg.ArquivoTitulo,
+		Titulo: m.titulo, TituloOk: m.tituloOk, TituloErro: primeiro(m.arquivoErro, m.tituloErro), ArquivoTitulo: m.cfg.ArquivoTitulo,
 		Ouvintes: m.ouvintes, Kbps: m.cfg.Kbps, Bytes: m.env.Bytes(), Conexoes: m.env.Conexoes(),
 		Descartes: m.env.Descartados(), TitulosOk: m.titulosOk.Load(), TitulosFalha: m.titulosFalha.Load(),
 	}
@@ -480,6 +485,15 @@ func (m *Motor) Estado() Estado {
 		e.SemSinalDesde = m.semSinalDesde.Unix()
 	}
 	return e
+}
+
+func primeiro(textos ...string) string {
+	for _, t := range textos {
+		if t != "" {
+			return t
+		}
+	}
+	return ""
 }
 
 func itoa(n int) string {

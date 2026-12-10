@@ -171,12 +171,18 @@ $("entrada").addEventListener("change", async (ev) => {
 $("t-reenviar").addEventListener("click", () => api("/api/titulo/reenviar", {}).catch(() => {}));
 $("t-tirar").addEventListener("click", () => api("/api/titulo", { arquivo: "" }).catch(() => {}));
 $("t-escolher").addEventListener("click", () => { $("d-arquivo").showModal(); abrirPasta(""); });
+$("a-ir").addEventListener("submit", (ev) => { ev.preventDefault(); abrirPasta($("a-caminho").value.trim()); });
 
+let pedidoPasta = 0; // pasta da rede pode demorar: só vale a resposta do último pedido
 async function abrirPasta(caminho) {
+  const meu = ++pedidoPasta;
   texto("a-erro", "");
+  texto("a-situacao", "Abrindo…");
+  $("a-abrir").disabled = true;
   try {
     const d = await api("/api/pastas?caminho=" + encodeURIComponent(caminho));
-    texto("a-caminho", d.caminho);
+    if (meu !== pedidoPasta) return;
+    $("a-caminho").value = d.caminho;
     $("a-subir").disabled = !d.pai;
     $("a-subir").onclick = () => d.pai && abrirPasta(d.pai);
     const raizes = $("a-raizes");
@@ -202,7 +208,9 @@ async function abrirPasta(caminho) {
       lista.append(li);
     }
   } catch (err) {
-    texto("a-erro", err.message);
+    if (meu === pedidoPasta) texto("a-erro", err.message);
+  } finally {
+    if (meu === pedidoPasta) { texto("a-situacao", ""); $("a-abrir").disabled = false; }
   }
 }
 

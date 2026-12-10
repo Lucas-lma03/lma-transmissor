@@ -260,7 +260,9 @@ type itemPasta struct {
 
 // pastas: navegador de arquivos dentro da tela (para escolher o arquivo de "tocando agora").
 func (s *Servidor) pastas(w http.ResponseWriter, r *http.Request) {
-	dir := r.URL.Query().Get("caminho")
+	// "Copiar como caminho" do Windows põe aspas em volta: tiramos.
+	digitado := strings.Trim(strings.TrimSpace(r.URL.Query().Get("caminho")), `"`)
+	dir := digitado
 	if dir == "" {
 		if a := s.Motor.Config().ArquivoTitulo; a != "" {
 			dir = filepath.Dir(a)
@@ -273,8 +275,22 @@ func (s *Servidor) pastas(w http.ResponseWriter, r *http.Request) {
 		falha(w, 400, "caminho inválido")
 		return
 	}
-	entradas, err := os.ReadDir(dir)
+	// Stat antes: computador da rede desligado faz esperar o tempo da rede uma vez só (não duas).
+	st, err := os.Stat(dir)
+	if err == nil && st.Mode().IsRegular() {
+		dir = filepath.Dir(dir) // digitou o caminho do arquivo: abre a pasta dele
+	}
+	var entradas []os.DirEntry
+	if err == nil {
+		entradas, err = os.ReadDir(dir)
+	}
 	if err != nil {
+		if caminhoDeRede(digitado) {
+			falha(w, 400, `Não consegui abrir essa pasta do outro computador. Confira se ele está ligado e na mesma rede, `+
+				`se a pasta está compartilhada e se o caminho tem o nome do computador e o da pasta (ex.: \\PC-DO-AR\RDS). `+
+				`Se o Windows pedir senha, abra esse caminho uma vez no Explorador de Arquivos e marque "Lembrar minhas credenciais".`)
+			return
+		}
 		falha(w, 400, "não consegui abrir essa pasta")
 		return
 	}
@@ -311,6 +327,11 @@ func (s *Servidor) pastas(w http.ResponseWriter, r *http.Request) {
 		itens = []itemPasta{}
 	}
 	responder(w, map[string]any{"caminho": dir, "pai": pai, "raizes": raizes(), "itens": itens})
+}
+
+// caminhoDeRede: pasta de outro computador escrita direto (\\PC\pasta), sem letra de disco.
+func caminhoDeRede(p string) bool {
+	return strings.HasPrefix(p, `\\`) || strings.HasPrefix(p, "//")
 }
 
 func raizes() []itemPasta {

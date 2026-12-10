@@ -62,3 +62,25 @@ func TestLeitorSoAvisaQuandoMuda(t *testing.T) {
 		t.Fatalf("arquivo vazio apagou o título: %q %v", tt, mudou)
 	}
 }
+
+// Pasta da rede caiu por um instante e voltou com o mesmo arquivo: o aviso de erro tem de sumir,
+// mesmo sem música nova (o arquivo não mudou, então nem é relido).
+func TestLeitorLimpaOErroQuandoOArquivoVolta(t *testing.T) {
+	d := t.TempDir()
+	f := filepath.Join(d, "agora.txt")
+	os.WriteFile(f, []byte("Artista - Musica"), 0o644)
+	var l Leitor
+	l.Trocar(f)
+	l.Ler()
+	os.Rename(f, f+".fora") // rede fora
+	if l.Ler(); l.Erro == "" {
+		t.Fatal("arquivo sumiu e não avisou")
+	}
+	os.Rename(f+".fora", f) // rede de volta, mesmo arquivo
+	if tt, mudou := l.Ler(); mudou || tt != "Artista - Musica" {
+		t.Fatalf("título mudou sem motivo: %q %v", tt, mudou)
+	}
+	if l.Erro != "" {
+		t.Fatalf("aviso ficou preso: %q", l.Erro)
+	}
+}

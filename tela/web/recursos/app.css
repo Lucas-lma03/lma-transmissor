@@ -126,7 +126,12 @@ dialog h2 { font: 600 17px/1.3 var(--titulo); text-transform: none; letter-spaci
 .raizes { display: flex; flex-wrap: wrap; gap: var(--e1); margin: var(--e3) 0; }
 .raizes button { min-height: 32px; padding: var(--e1) var(--e3); font-size: 13px; border: 1px solid var(--linha); background: var(--fundo-campo); }
 .caminho { display: flex; align-items: center; gap: var(--e2); font-size: 12px; }
-.caminho span { overflow-wrap: anywhere; }
+.caminho button { flex: none; }
+.caminho + .miudo { margin-top: var(--e2); }
+.inteiro { white-space: nowrap; }
+#a-subir::before { content: "↑" / ""; margin-right: .3em; } /* seta só visual: o leitor de tela lê "Subir" */
+.caminho input { flex: 1 1 auto; min-width: 0; min-height: 32px; padding: var(--e1) var(--e2); font-size: 12px; }
+.oculto { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .itens { list-style: none; margin: 0; padding: 0; max-height: 46vh; overflow: auto; border: 1px solid var(--linha); border-radius: var(--raio-p); background: var(--fundo-campo); }
 .itens button { display: flex; width: 100%; text-align: left; gap: var(--e2); align-items: center; border-radius: 0; min-height: 36px; font-weight: 400; padding: var(--e1) var(--e3); }
 .itens button:hover { background: var(--azul); }

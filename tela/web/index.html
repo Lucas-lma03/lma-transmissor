@@ -132,7 +132,14 @@
   <h2 id="d-arquivo-t">Arquivo de "tocando agora"</h2>
   <p class="miudo">Escolha o arquivo de texto que o programa da rádio atualiza a cada música.</p>
   <div id="a-raizes" class="raizes"></div>
-  <p class="caminho"><button id="a-subir" type="button" class="secundario mini" aria-label="Subir uma pasta">↑</button><span id="a-caminho" class="mono"></span></p>
+  <form id="a-ir" class="caminho" novalidate>
+    <button id="a-subir" type="button" class="secundario mini">Subir</button>
+    <label for="a-caminho" class="oculto">Pasta aberta</label>
+    <input id="a-caminho" class="mono" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="400">
+    <button id="a-abrir" type="submit" class="secundario mini">Abrir</button>
+  </form>
+  <p class="miudo">Arquivo em outro computador da rede? Digite o caminho, como <span class="mono inteiro">\\PC-DO-AR\RDS</span>, e toque em Abrir.</p>
+  <p id="a-situacao" class="miudo" role="status" aria-live="polite"></p>
   <ul id="a-itens" class="itens"></ul>
   <p id="a-erro" class="erro" role="alert"></p>
   <div class="botoes"><button type="button" class="secundario" data-fechar>Cancelar</button></div>

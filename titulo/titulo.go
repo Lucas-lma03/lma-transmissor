@@ -86,7 +86,11 @@ func deWindows1252(b []byte) string {
 	return sb.String()
 }
 
-// Leitor confere o arquivo de tempos em tempos e só relê quando ele muda.
+// Leitor confere o arquivo de tempos em tempos e só relê quando ele muda (data ou tamanho).
+// Só abrir quando muda é de propósito: muito programa de rádio grava esse arquivo sem compartilhar,
+// e abrir a cada volta aumentaria a chance de esbarrar na gravação dele (o erro seria no PC do ar).
+// Numa pasta da rede, o Windows guarda data e tamanho em cache por até 10 s: o nome novo pode
+// aparecer até uns 10 s depois, sem perder a música.
 type Leitor struct {
 	Caminho  string
 	mod      time.Time
@@ -109,6 +113,7 @@ func (l *Leitor) Ler() (string, bool) {
 		return l.atual, false
 	}
 	if l.lido && info.ModTime().Equal(l.mod) && info.Size() == l.tamanho {
+		l.Erro = "" // voltou a enxergar o arquivo (rede de volta) e ele não mudou
 		return l.atual, false
 	}
 	b, err := lerCompartilhado(l.Caminho)
