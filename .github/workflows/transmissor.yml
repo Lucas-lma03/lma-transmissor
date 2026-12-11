@@ -49,6 +49,17 @@ jobs:
         run: ./ferramentas/compilar.sh
       - name: Versão do Linux
         run: ./dist/lma-transmissor-linux --versao
+      - name: Variantes de teste da atualização automática (só para a esteira, nunca publicadas)
+        env:
+          CC_WINDOWS: ${{ runner.temp }}/lame/bin/cc-windows
+        run: |
+          # a = mesma versão, em modo de teste (aceita chave e endereço de manifesto da esteira)
+          # b = "9.9.9", a versão nova que a esteira publica num servidor local para a "a" se atualizar sozinha
+          M=lmadigital.com.br/transmissor
+          mkdir -p dist-teste/a dist-teste/b
+          export CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC="$CC_WINDOWS"
+          go build -trimpath -ldflags "-H windowsgui -X $M/atualizacao.modoTeste=sim" -o dist-teste/a/lma-transmissor.exe .
+          go build -trimpath -ldflags "-H windowsgui -X $M/atualizacao.modoTeste=sim -X $M/envio.Versao=9.9.9" -o dist-teste/b/lma-transmissor.exe .
       - uses: actions/upload-artifact@v4
         with:
           name: transmissor-dist
@@ -56,11 +67,16 @@ jobs:
             dist/lma-transmissor.exe
             dist/lma-transmissor-linux-*.tar.gz
           retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: teste-atualizacao
+          path: dist-teste/
+          retention-days: 3
 
   windows:
     needs: compilar
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     defaults:
       run:
         shell: pwsh
@@ -70,6 +86,14 @@ jobs:
         with:
           name: transmissor-dist
           path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: teste-atualizacao
+          path: dist-teste
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
       - name: Instalador (Inno Setup)
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
@@ -149,6 +173,114 @@ jobs:
           if (Test-Path $app) { "programa não foi removido"; exit 1 }
           Get-Content "$env:APPDATA\LMA Transmissor\registros\guardiao.log" -ErrorAction SilentlyContinue
           "instalar, ligar e desinstalar: ok"
+      - name: Troca da 0.1.2 publicada → esta versão por cima (configuração mantida) e atualização automática
+        run: |
+          $ErrorActionPreference = "Stop"
+          $cfgDir = "$env:APPDATA\LMA Transmissor"
+          $pasta = "$env:LOCALAPPDATA\Programs\LMA Transmissor"
+          function Estado {
+            try {
+              $i = Get-Content "$cfgDir\instancia.json" -Raw | ConvertFrom-Json
+              return Invoke-RestMethod -Uri "http://127.0.0.1:$($i.porta)/api/estado" -Headers @{ Authorization = "Bearer $($i.token)" } -TimeoutSec 3
+            } catch { return $null }
+          }
+          function EsperarVersao($v, $seg) {
+            for ($k = 0; $k -lt $seg; $k++) { Start-Sleep 1; $e = Estado; if ($e -and $e.versao -eq $v) { return $true } }
+            return $false
+          }
+          function Instalar($arq) {
+            $p = Start-Process $arq -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -PassThru
+            if (-not $p.WaitForExit(180000)) { throw "o instalador $arq não terminou em 3 min" }
+            if ($p.ExitCode -ne 0) { throw "o instalador $arq saiu com código $($p.ExitCode)" }
+          }
+          function Registros {
+            foreach ($n in @("guardiao", "atualizacao", "transmissor")) {
+              "----- $n.log -----"; Get-Content "$cfgDir\registros\$n.log" -Tail 40 -ErrorAction SilentlyContinue
+            }
+          }
+          try {
+            # instaladores das variantes de teste: a = esta versão em modo de teste, b = 9.9.9
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            & $iscc /Q "/DVersao=$env:VERSAO" "/DOrigem=..\dist-teste\a" instalador\lma-transmissor.iss; if ($LASTEXITCODE) { throw "iscc a" }
+            & $iscc /Q "/DVersao=9.9.9" "/DOrigem=..\dist-teste\b" instalador\lma-transmissor.iss; if ($LASTEXITCODE) { throw "iscc b" }
+            $instA = (Resolve-Path "dist-teste\a\LMA-Transmissor-Instalador-$env:VERSAO.exe").Path
+            $instB = (Resolve-Path "dist-teste\b\LMA-Transmissor-Instalador-9.9.9.exe").Path
+
+            # 1) a 0.1.2 publicada (a que está nos PCs das rádios), conferida pela soma publicada
+            $rel = "https://github.com/Lucas-lma03/lma-transmissor/releases/download/v0.1.2"
+            Invoke-WebRequest "$rel/LMA-Transmissor-Instalador.exe" -OutFile "$env:RUNNER_TEMP\v012.exe"
+            Invoke-WebRequest "$rel/SHA256SUMS.txt" -OutFile "$env:RUNNER_TEMP\v012.sums"
+            $soma = (Get-FileHash "$env:RUNNER_TEMP\v012.exe" -Algorithm SHA256).Hash.ToLower()
+            if (-not (Select-String -Path "$env:RUNNER_TEMP\v012.sums" -SimpleMatch "$soma  LMA-Transmissor-Instalador.exe")) { throw "soma da 0.1.2 não confere" }
+            Instalar "$env:RUNNER_TEMP\v012.exe"
+            if (-not (EsperarVersao "0.1.2" 40)) { throw "a 0.1.2 não ligou" }
+            # configuração que precisa sobreviver: o arquivo do título
+            $rds = Join-Path $env:RUNNER_TEMP "titulo"; New-Item -ItemType Directory -Force $rds | Out-Null
+            [IO.File]::WriteAllText("$rds\agora.txt", "Artista Teste - Musica Teste", [Text.UTF8Encoding]::new($false))
+            $i = Get-Content "$cfgDir\instancia.json" -Raw | ConvertFrom-Json
+            $h = @{ Authorization = "Bearer $($i.token)"; "X-LMA" = "1" }
+            $null = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$($i.porta)/api/titulo" -Headers $h -ContentType "application/json" -Body (@{ arquivo = "$rds\agora.txt" } | ConvertTo-Json)
+            $antes = (Get-Content "$cfgDir\config.json" -Raw | ConvertFrom-Json).arquivo_titulo
+            if (-not $antes) { throw "a 0.1.2 não gravou o arquivo do título" }
+            "0.1.2 instalada e configurada (título: $antes)"
+
+            # 2) servidor de versões local: primeiro com manifesto assinado por OUTRA chave (tem de ser recusado)
+            $srv = Join-Path $env:RUNNER_TEMP "versoes"; New-Item -ItemType Directory -Force $srv | Out-Null
+            Copy-Item $instB "$srv\LMA-Transmissor-Instalador-9.9.9.exe"
+            $pub = (go run ./ferramentas/atualizacao-lma gerar --privada "$env:RUNNER_TEMP\priv.txt").Trim()
+            $pubErrada = (go run ./ferramentas/atualizacao-lma gerar --privada "$env:RUNNER_TEMP\priv-errada.txt").Trim()
+            $url = "http://127.0.0.1:8765/LMA-Transmissor-Instalador-9.9.9.exe"
+            $env:TRANSMISSOR_CHAVE_ATUALIZACAO = Get-Content "$env:RUNNER_TEMP\priv-errada.txt" -Raw
+            go run ./ferramentas/atualizacao-lma publicar --instalador $instB --versao 9.9.9 --url $url --quando agora --chave-publica $pubErrada --saida $srv
+            if ($LASTEXITCODE) { throw "manifesto (chave errada)" }
+            $py = Start-Process python -ArgumentList "-m","http.server","8765","--bind","127.0.0.1","--directory",$srv -PassThru -WindowStyle Hidden
+            Start-Sleep 2
+
+            # 3) esta versão (modo de teste) por cima da 0.1.2, sem desinstalar
+            $env:LMA_ATUALIZACAO_CHAVE = $pub
+            $env:LMA_ATUALIZACAO_URL = "http://127.0.0.1:8765/atualizacao.json"
+            $env:LMA_ATUALIZACAO_AGORA = "1"
+            Instalar $instA
+            if (-not (EsperarVersao $env:VERSAO 60)) { throw "a $env:VERSAO não ligou por cima da 0.1.2" }
+            $depois = (Get-Content "$cfgDir\config.json" -Raw | ConvertFrom-Json).arquivo_titulo
+            if ($depois -ne $antes) { throw "a configuração não sobreviveu à troca ($antes -> $depois)" }
+            if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\LMA Transmissor.lnk")) { throw "sumiu o atalho da inicialização" }
+            "troca 0.1.2 -> $env:VERSAO por cima: ok (configuração mantida)"
+
+            # 4) manifesto com assinatura de outra chave: nada pode acontecer
+            Start-Sleep 40
+            $e = Estado
+            if (-not $e -or $e.versao -ne $env:VERSAO) { throw "instalou (ou caiu) com manifesto de outra chave: $($e.versao)" }
+            if (-not (Select-String -Path "$cfgDir\registros\guardiao.log" -SimpleMatch "assinatura do manifesto inválida")) { throw "não registrou a recusa da assinatura" }
+            "manifesto com assinatura errada: recusado"
+
+            # 5) manifesto certo: atualiza sozinha para a 9.9.9 e mantém a configuração
+            $env:TRANSMISSOR_CHAVE_ATUALIZACAO = Get-Content "$env:RUNNER_TEMP\priv.txt" -Raw
+            go run ./ferramentas/atualizacao-lma publicar --instalador $instB --versao 9.9.9 --url $url --quando agora --chave-publica $pub --saida $srv
+            if ($LASTEXITCODE) { throw "manifesto (chave certa)" }
+            Remove-Item Env:TRANSMISSOR_CHAVE_ATUALIZACAO
+            if (-not (EsperarVersao "9.9.9" 240)) { throw "não se atualizou sozinha para a 9.9.9" }
+            $final = (Get-Content "$cfgDir\config.json" -Raw | ConvertFrom-Json).arquivo_titulo
+            if ($final -ne $antes) { throw "a configuração não sobreviveu à atualização automática" }
+            if (-not (Select-String -Path "$cfgDir\registros\atualizacao.log" -SimpleMatch "atualização concluída")) { throw "o ajudante não registrou a conclusão" }
+            "atualização automática $env:VERSAO -> 9.9.9: ok (configuração mantida)"
+
+            # 6) desinstalar: nada rodando e nada da atualização sobrando
+            Stop-Process -Id $py.Id -Force -ErrorAction SilentlyContinue
+            $u = Start-Process "$pasta\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -PassThru
+            [void]$u.WaitForExit(60000)
+            for ($k = 0; $k -lt 60 -and (Test-Path "$pasta\lma-transmissor.exe"); $k++) { Start-Sleep 1 }
+            Start-Sleep 3
+            if (Get-Process lma-transmissor, ajudante -ErrorAction SilentlyContinue) { throw "processo ficou rodando depois de desinstalar" }
+            if (Test-Path "$cfgDir\atualizacao") { throw "a pasta da atualização ficou depois de desinstalar" }
+            "desinstalar depois da atualização: ok"
+          } catch {
+            "FALHOU: $_"
+            Registros
+            Get-Content "$cfgDir\atualizacao\instalador.log" -Tail 30 -ErrorAction SilentlyContinue
+            exit 1
+          }
+          Registros
       # Quando a SignPath Foundation aprovar: assinar aqui o .exe e o instalador (signpath/github-action-submit-signing-request)
       # e repetir a varredura do Defender nos arquivos assinados.
       - uses: actions/upload-artifact@v4

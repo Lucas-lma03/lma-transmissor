@@ -3,6 +3,7 @@ package ativacao
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -91,6 +92,77 @@ func TestAtivarConversaComACentral(t *testing.T) {
 		p.Codigo = codigo
 		if _, err := Ativar(ctx, srv.Client(), srv.URL, p); err == nil || !strings.Contains(err.Error(), trecho) {
 			t.Errorf("%s: esperava erro com %q, veio %v", codigo, trecho, err)
+		}
+	}
+}
+
+const tokenBom = "Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MGFiY2RlZmdoaWpr" // 43 caracteres base64url
+
+func TestValidarCredencialDoAparelho(t *testing.T) {
+	r := respostaBoa()
+	r.AparelhoToken = tokenBom
+	if err := r.Validar(); err != nil {
+		t.Fatalf("credencial boa recusada: %v", err)
+	}
+	for _, ruim := range []string{"curto", tokenBom + "\r\n", strings.Repeat("A", 200), "abc def ghi jkl mno pqr stu vwx yz0 123 456"} {
+		r := respostaBoa()
+		r.AparelhoToken = ruim
+		if err := r.Validar(); err == nil {
+			t.Errorf("credencial %q deveria ser recusada", ruim)
+		}
+	}
+}
+
+func TestRenovarConversaComACentral(t *testing.T) {
+	var recebido PedidoRenovar
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/transmissor/renovar" {
+			w.WriteHeader(405)
+			return
+		}
+		b, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(b, &recebido)
+		switch recebido.Token {
+		case tokenBom:
+			res := respostaBoa()
+			res.Senha = "senha-nova"
+			json.NewEncoder(w).Encode(res)
+		case "revogado-revogado-revogado-revogado-revog":
+			w.WriteHeader(401)
+			w.Write([]byte(`{"erro":"Aparelho desativado."}`))
+		default:
+			w.WriteHeader(429)
+		}
+	}))
+	defer srv.Close()
+	ctx := context.Background()
+	p := PedidoRenovar{Token: tokenBom, Aparelho: "PC-ESTUDIO", Versao: "0.2.0", Sistema: "windows"}
+	r, err := Renovar(ctx, srv.Client(), srv.URL+"/api/transmissor/renovar", p)
+	if err != nil || r.Senha != "senha-nova" || recebido.Token != tokenBom || recebido.Versao != "0.2.0" {
+		t.Fatalf("renovação boa falhou: %+v %v (pedido %+v)", r, err, recebido)
+	}
+	p.Token = "revogado-revogado-revogado-revogado-revog"
+	if _, err := Renovar(ctx, srv.Client(), srv.URL+"/api/transmissor/renovar", p); !errors.Is(err, ErrAparelhoRecusado) {
+		t.Fatalf("401 da Central deveria virar ErrAparelhoRecusado, veio %v", err)
+	}
+	p.Token = "outro-outro-outro-outro-outro-outro-outro"
+	if _, err := Renovar(ctx, srv.Client(), srv.URL+"/api/transmissor/renovar", p); err == nil || errors.Is(err, ErrAparelhoRecusado) {
+		t.Fatalf("429 deveria ser erro passageiro, veio %v", err)
+	}
+}
+
+// O endereço do painel só muda para outro painel da LMA em https (prévia, nos testes da equipe).
+func TestBasePainel(t *testing.T) {
+	casos := map[string]string{
+		"": BasePadrao,
+		"https://painel-previa.lmadigital.com.br": "https://painel-previa.lmadigital.com.br",
+		"http://painel-previa.lmadigital.com.br":  BasePadrao,
+		"https://painel.evil.com":                 BasePadrao,
+		"https://lmadigital.com.br.evil.com":      BasePadrao,
+	}
+	for env, quer := range casos {
+		if got := basePainel(env); got != quer {
+			t.Errorf("basePainel(%q) = %q, esperado %q", env, got, quer)
 		}
 	}
 }

@@ -62,7 +62,14 @@ Name: "{userstartup}\LMA Transmissor"; Filename: "{app}\lma-transmissor.exe"; Pa
 Name: "{userdesktop}\LMA Transmissor"; Filename: "{app}\lma-transmissor.exe"; Tasks: atalhoarea
 
 [Run]
-Filename: "{app}\lma-transmissor.exe"; Description: "Abrir o LMA Transmissor"; Flags: nowait postinstall
+; instalação normal: abre a janela no fim (caixa marcada). Silenciosa (atualização automática, desde a 0.2.0):
+; liga o transmissor do jeito de quando o Windows abre, sem janela se a rádio já estiver ativada.
+Filename: "{app}\lma-transmissor.exe"; Description: "Abrir o LMA Transmissor"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\lma-transmissor.exe"; Parameters: "--inicio"; Flags: nowait; Check: WizardSilent
+
+[UninstallDelete]
+; cópia do ajudante e instaladores baixados pela atualização automática (configuração e registros ficam)
+Type: filesandordirs; Name: "{userappdata}\LMA Transmissor\atualizacao"
 
 [UninstallRun]
 Filename: "{app}\lma-transmissor.exe"; Parameters: "--encerrar"; Flags: waituntilterminated runhidden; RunOnceId: "EncerrarTransmissor"

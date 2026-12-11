@@ -12,12 +12,10 @@
 <script src="/recursos/app.js" defer></script>
 </head>
 <body>
-<header>
-  <div id="sem-motor" class="faixa" role="status" hidden>Reconectando ao transmissor…</div>
-  <div class="topo">
-    <img src="/recursos/logo.svg" alt="LMA Digital" class="logo" width="122" height="24">
-    <span class="etiqueta">Transmissor</span>
-  </div>
+<div id="sem-motor" class="faixa" role="status" hidden>Reconectando ao transmissor…</div>
+<header class="topo">
+  <img src="/recursos/logo.svg" alt="LMA Digital" class="logo" width="102" height="20">
+  <span class="etiqueta">Transmissor</span>
 </header>
 
 <main id="carregando" class="conteudo"><p class="miudo">Abrindo…</p></main>
@@ -51,38 +49,44 @@
 
 <!-- Painel: rádio ativada -->
 <main id="tela-painel" class="conteudo" hidden>
-  <h1 id="radio">Rádio</h1>
-
-  <section class="cartao status" id="status" data-tom="neutro" aria-live="polite">
-    <div class="selo"><span class="ponto" aria-hidden="true"></span><span id="st-rotulo">…</span></div>
-    <p id="st-desc"></p>
+  <section class="heroi" id="status" data-tom="neutro" aria-labelledby="radio">
+    <div class="heroi-topo">
+      <div class="selo" role="status" aria-live="polite"><span class="ponto" aria-hidden="true"></span><span id="st-rotulo">…</span></div>
+      <span id="st-tempo" class="tempo mono"></span>
+    </div>
+    <h1 id="radio">Rádio</h1>
+    <p id="st-desc" class="desc"></p>
     <p id="st-detalhe" class="miudo"></p>
     <button id="st-acao" type="button" class="primario" hidden>Digitar o código da LMA</button>
+    <dl class="numeros">
+      <div><dt>Ouvintes agora</dt><dd id="ouvintes" class="mono grande">—</dd></div>
+      <div><dt>Qualidade</dt><dd id="qualidade" class="mono grande">96<small> kbps</small></dd></div>
+    </dl>
   </section>
 
-  <div class="numeros">
-    <section class="cartao numero">
-      <h2>Ouvintes agora</h2>
-      <p id="ouvintes" class="mono grande">—</p>
-    </section>
-    <section class="cartao numero">
-      <h2>Qualidade</h2>
-      <p id="qualidade" class="mono grande">96<small> kbps</small></p>
-    </section>
-  </div>
-
-  <section class="cartao">
-    <h2>Som da entrada</h2>
+  <section class="cartao" aria-labelledby="som-t">
+    <h2 id="som-t">Som para os ouvintes</h2>
     <div class="medidor"><span class="canal" aria-hidden="true">E</span><div class="barra"><i id="m-l"></i></div><span id="m-l-db" class="mono db">—</span></div>
     <div class="medidor"><span class="canal" aria-hidden="true">D</span><div class="barra"><i id="m-r"></i></div><span id="m-r-db" class="mono db">—</span></div>
     <p id="m-aviso" class="aviso" hidden></p>
+    <div class="volume">
+      <div class="volume-topo">
+        <label for="volume">Volume</label>
+        <output id="volume-valor" for="volume" class="mono">0 dB</output>
+      </div>
+      <div class="volume-linha">
+        <input id="volume" type="range" min="-20" max="20" step="0.5" value="0" aria-describedby="v-nota">
+        <button id="volume-zero" type="button" class="secundario mini">0 dB</button>
+      </div>
+      <p id="v-nota" class="miudo">Ajusta o volume que sai para os ouvintes. O limitador segura os picos.</p>
+    </div>
     <label for="entrada">Entrada de áudio</label>
     <select id="entrada"><option value="">Entrada padrão do sistema</option></select>
     <p id="entrada-erro" class="erro" role="alert"></p>
   </section>
 
-  <section class="cartao">
-    <h2>Tocando agora</h2>
+  <section class="cartao" aria-labelledby="tocando-t">
+    <h2 id="tocando-t">Tocando agora</h2>
     <p id="t-titulo" class="musica">—</p>
     <p id="t-situacao" class="miudo"></p>
     <p class="miudo arquivo">Arquivo: <span id="t-arquivo" class="mono">nenhum</span></p>
@@ -99,12 +103,15 @@
       <dt>Envio</dt><dd id="d-envio" class="mono">—</dd>
       <dt>Formato</dt><dd id="d-formato" class="mono">—</dd>
       <dt>Placa de som</dt><dd id="d-placa" class="mono">—</dd>
+      <dt>Volume</dt><dd id="d-volume" class="mono">—</dd>
+      <dt>Senha automática</dt><dd id="d-senha">—</dd>
       <dt>Enviado nesta sessão</dt><dd id="d-bytes" class="mono">—</dd>
       <dt>Conexões</dt><dd id="d-conexoes" class="mono">—</dd>
       <dt>Títulos enviados</dt><dd id="d-titulos" class="mono">—</dd>
       <dt>Ativado em</dt><dd id="d-ativado" class="mono">—</dd>
       <dt>Versão</dt><dd id="d-versao" class="mono">—</dd>
     </dl>
+    <p class="miudo">O transmissor se atualiza sozinho, de madrugada.</p>
     <div class="botoes">
       <button id="registros" type="button" class="secundario">Abrir registros</button>
       <button id="reativar" type="button" class="secundario">Ativar com outro código</button>

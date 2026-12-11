@@ -12,7 +12,9 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -43,7 +45,7 @@ type Servidor struct {
 	Porta            int
 	Registro         func(string)
 	Sair             func() // encerra o transmissor (pedido do usuário, já confirmado na tela)
-	EnderecoAtivacao string // padrão: ativacao.Endereco
+	EnderecoAtivacao string // padrão: ativacao.EnderecoAtivar()
 	PastaRegistros   string
 }
 
@@ -84,6 +86,7 @@ func (s *Servidor) rotas() http.Handler {
 	mux.HandleFunc("POST /api/entrada", s.trocarEntrada)
 	mux.HandleFunc("POST /api/titulo", s.trocarArquivo)
 	mux.HandleFunc("POST /api/titulo/reenviar", func(w http.ResponseWriter, r *http.Request) { s.Motor.ReenviarTitulo(); ok(w) })
+	mux.HandleFunc("POST /api/volume", s.trocarVolume)
 	mux.HandleFunc("POST /api/ativar", s.ativar)
 	mux.HandleFunc("POST /api/manual", s.manual)
 	mux.HandleFunc("POST /api/registros", func(w http.ResponseWriter, r *http.Request) {
@@ -252,6 +255,27 @@ func (s *Servidor) trocarArquivo(w http.ResponseWriter, r *http.Request) {
 	ok(w)
 }
 
+// trocarVolume: ajuste de volume na janela, de -20 a +20 dB em passos de 0,5 dB.
+func (s *Servidor) trocarVolume(w http.ResponseWriter, r *http.Request) {
+	var p struct {
+		GanhoDB *float64 `json:"ganho_db"`
+	}
+	if !ler(w, r, &p) {
+		return
+	}
+	if p.GanhoDB == nil || math.IsNaN(*p.GanhoDB) || *p.GanhoDB < motor.GanhoMinDB || *p.GanhoDB > motor.GanhoMaxDB {
+		falha(w, 400, "volume fora da faixa (de -20 a +20 dB)")
+		return
+	}
+	g := math.Round(*p.GanhoDB*2) / 2
+	if err := s.Motor.Aplicar(func(c *config.Config) { c.GanhoDB = g }); err != nil {
+		falha(w, 500, "não consegui salvar: "+err.Error())
+		return
+	}
+	s.log(fmt.Sprintf("tela: volume em %+.1f dB", g))
+	ok(w)
+}
+
 type itemPasta struct {
 	Nome    string `json:"nome"`
 	Caminho string `json:"caminho"`
@@ -366,7 +390,7 @@ func (s *Servidor) ativar(w http.ResponseWriter, r *http.Request) {
 	}
 	end := s.EnderecoAtivacao
 	if end == "" {
-		end = ativacao.Endereco
+		end = ativacao.EnderecoAtivar()
 	}
 	aparelho, _ := os.Hostname()
 	ctx, cancelar := context.WithTimeout(r.Context(), 25*time.Second)
@@ -418,6 +442,10 @@ func (s *Servidor) gravarDestino(d *ativacao.Resposta) error {
 		c.Ouvinte, c.Kbps, c.Taxa = d.Ouvinte, d.Kbps, d.Taxa
 		c.AtivadoEm = time.Now().Format(time.RFC3339)
 		errSenha = c.DefinirSenha(d.Senha)
+		if errSenha == nil {
+			// credencial do aparelho (ativação 0.2.0+); configuração manual não tem e apaga a anterior
+			errSenha = c.DefinirToken(d.AparelhoToken)
+		}
 	})
 	if errSenha != nil {
 		return errors.New("não consegui guardar a senha neste PC: " + errSenha.Error())

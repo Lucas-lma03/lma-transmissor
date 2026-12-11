@@ -7,6 +7,8 @@ let modoAtivar = false;     // tela de ativação aberta por pedido (já ativado
 let entradasCarregadas = false;
 let encerrado = false;      // saiu pela janela: para de perguntar
 let ultimaListaEntradas = 0;
+let volumeMexido = 0;       // quando o volume foi mexido na janela (não sobrescrever enquanto mexe)
+let tVolume = null;
 
 async function api(caminho, corpo) {
   const opcoes = { credentials: "same-origin", cache: "no-store", headers: { "X-LMA": "1" } };
@@ -27,12 +29,42 @@ const SITUACOES = {
   no_ar:          { rotulo: "No ar",           tom: "ok",     desc: (e) => `Transmitindo desde ${hora(e.situacao_desde)}.` },
   conectando:     { rotulo: "Conectando",      tom: "alerta", desc: () => "Ligando na LMA Digital Streaming." },
   sem_conexao:    { rotulo: "Sem conexão",     tom: "erro",   desc: () => "Sem internet ou servidor fora do ar. O transmissor tenta de novo sozinho; não precisa fazer nada." },
-  senha_recusada: { rotulo: "Senha recusada",  tom: "erro",   desc: () => "A senha desta rádio foi trocada. Chame a LMA Digital para ativar de novo." },
+  senha_recusada: { rotulo: "Senha recusada",  tom: "erro",   desc: () => "A senha desta rádio foi trocada. Chame a LMA Digital para ativar de novo.", acao: true },
   ocupada:        { rotulo: "Rádio ocupada",   tom: "alerta", desc: () => "Outro transmissor (ou o BUTT) já está ligado nesta rádio. Desligue o outro: este entra no ar sozinho em seguida." },
   erro_servidor:  { rotulo: "Erro no servidor", tom: "erro",  desc: () => "O servidor da LMA recusou a conexão. O transmissor tenta de novo sozinho." },
   sem_audio:      { rotulo: "Sem som",         tom: "alerta", desc: () => "A entrada de áudio parou de mandar som. Assim que voltar, a rádio volta ao ar sozinha." },
   parado:         { rotulo: "Desligado",       tom: "neutro", desc: () => "" },
 };
+
+// Senha recusada com a senha automática ligada: o transmissor busca a senha nova na LMA sozinho (0.2.0).
+function situacao(e) {
+  if (e.situacao === "senha_recusada" && e.senha_automatica) {
+    if (e.renovacao === "recusado") {
+      return { rotulo: "Aparelho desativado", tom: "erro", acao: true,
+        desc: () => "Este computador foi desativado na LMA Digital. Para voltar ao ar, ative com um código novo." };
+    }
+    return { rotulo: "Trocando a senha", tom: "alerta",
+      desc: () => e.renovacao === "erro"
+        ? "A senha desta rádio mudou. A LMA Digital não respondeu agora; o transmissor tenta de novo a cada minuto."
+        : "A senha desta rádio mudou. O transmissor está buscando a senha nova na LMA Digital e volta ao ar sozinho." };
+  }
+  return SITUACOES[e.situacao] || SITUACOES.parado;
+}
+
+function duracao(seg) {
+  if (seg < 60) return `${seg} s`;
+  const min = Math.floor(seg / 60);
+  if (min < 60) return `${min} min`;
+  const h = Math.floor(min / 60), m = min % 60;
+  if (h < 48) return m ? `${h} h ${m} min` : `${h} h`;
+  return `${Math.floor(h / 24)} dias`;
+}
+
+function db(v) {
+  const n = Math.round(v * 10) / 10;
+  if (n === 0) return "0 dB";
+  return `${n > 0 ? "+" : "−"}${Math.abs(n).toFixed(1).replace(".", ",")} dB`;
+}
 
 function hora(unix) {
   if (!unix) return "—";
@@ -51,11 +83,17 @@ function tamanho(bytes) {
   return `${(bytes / 1024 ** 3).toFixed(2).replace(".", ",")} GB`;
 }
 
-function medidor(barra, rotulo, db) {
+function medidor(barra, rotulo, nivel) {
   const minimo = -60;
-  const v = Math.max(0, Math.min(1, (db - minimo) / -minimo));
+  const v = Math.max(0, Math.min(1, (nivel - minimo) / -minimo));
   $(barra).style.transform = `scaleX(${v.toFixed(3)})`;
-  texto(rotulo, db <= -89 ? "—" : `${Math.round(db)} dB`.replace("-0 dB", "0 dB"));
+  $(barra).classList.toggle("alto", nivel > -3);
+  texto(rotulo, nivel <= -89 ? "—" : `${Math.round(nivel)} dB`.replace("-0 dB", "0 dB").replace("-", "−"));
+}
+
+function mostrarVolume(v) {
+  texto("volume-valor", db(v));
+  $("volume").setAttribute("aria-valuetext", db(v));
 }
 
 function mostrar(e) {
@@ -69,13 +107,15 @@ function mostrar(e) {
   texto("radio", e.radio || "Rádio");
   document.title = `${e.radio || "Rádio"} · LMA Transmissor`;
 
-  const s = SITUACOES[e.situacao] || SITUACOES.parado;
+  const s = situacao(e);
   $("status").dataset.tom = s.tom;
   texto("st-rotulo", s.rotulo);
   texto("st-desc", s.desc(e));
   const detalhe = e.situacao !== "no_ar" && e.erro ? `Detalhe: ${e.erro}` : "";
   texto("st-detalhe", detalhe);
-  $("st-acao").hidden = e.situacao !== "senha_recusada";
+  $("st-acao").hidden = !s.acao;
+  const ha = e.situacao_desde && e.agora ? Math.max(0, e.agora - e.situacao_desde) : -1;
+  texto("st-tempo", ha < 0 ? "" : `há ${duracao(ha)}`);
 
   texto("ouvintes", e.ouvintes < 0 ? "—" : String(e.ouvintes));
   $("qualidade").firstChild.textContent = String(e.kbps || 96);
@@ -92,8 +132,21 @@ function mostrar(e) {
       aviso += " Se o som está tocando, veja em Configurações › Privacidade e segurança › Microfone se o acesso de aplicativos da área de trabalho está ligado.";
     }
   }
+  else if (e.entrada_estourando) {
+    aviso = "O som está chegando estourado (cortado) na entrada. Baixe o volume na mesa ou no programa da rádio: o limitador não conserta som já distorcido.";
+  }
   texto("m-aviso", aviso);
   $("m-aviso").hidden = !aviso;
+
+  const ganho = Number(e.ganho_db || 0);
+  if (Date.now() - volumeMexido > 2000 && document.activeElement !== $("volume")) {
+    if (Number($("volume").value) !== ganho) $("volume").value = String(ganho);
+    mostrarVolume(ganho);
+  }
+  const lim = Number(e.limitador_db || 0);
+  texto("v-nota", lim < -6
+    ? `O limitador está segurando ${db(lim).replace("−", "")} agora. Se for o tempo todo, baixe o volume aqui.`
+    : "Ajusta o volume que sai para os ouvintes. O limitador segura os picos.");
   texto("entrada-erro", e.entrada_erro || "");
 
   texto("t-titulo", e.titulo || "Sem título");
@@ -110,6 +163,8 @@ function mostrar(e) {
   texto("d-envio", e.endereco_envio ? `${e.endereco_envio} · 443 · SSL` : "—");
   texto("d-formato", `MP3 ${e.kbps} kbps · ${((e.taxa_envio || 44100) / 1000).toString().replace(".", ",")} kHz · estéreo`);
   texto("d-placa", e.taxa_aparelho ? `${e.entrada_nome} · ${e.taxa_aparelho} Hz` : e.entrada_nome);
+  texto("d-volume", db(ganho));
+  texto("d-senha", e.senha_automatica ? "ligada: senha nova chega sozinha da LMA" : "desligada (ative com um código novo para ligar)");
   texto("d-bytes", tamanho(e.bytes || 0));
   texto("d-conexoes", String(e.conexoes || 0));
   texto("d-titulos", `${e.titulos_ok} ok${e.titulos_falha ? ` · ${e.titulos_falha} com falha` : ""}`);
@@ -166,6 +221,18 @@ $("entrada").addEventListener("change", async (ev) => {
     texto("entrada-erro", err.message);
   }
 });
+
+// ---------- volume ----------
+function enviarVolume(v) {
+  volumeMexido = Date.now();
+  mostrarVolume(v);
+  clearTimeout(tVolume);
+  tVolume = setTimeout(() => {
+    api("/api/volume", { ganho_db: v }).catch((err) => texto("entrada-erro", err.message));
+  }, 120);
+}
+$("volume").addEventListener("input", (ev) => enviarVolume(Number(ev.target.value)));
+$("volume-zero").addEventListener("click", () => { $("volume").value = "0"; enviarVolume(0); });
 
 // ---------- título ----------
 $("t-reenviar").addEventListener("click", () => api("/api/titulo/reenviar", {}).catch(() => {}));

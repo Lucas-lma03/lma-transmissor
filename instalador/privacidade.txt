@@ -5,13 +5,14 @@ O LMA Transmissor leva o áudio da rádio (a entrada de som escolhida no program
 
 O QUE ELE ENVIA PELA INTERNET (e só isso)
 - O áudio da entrada de som escolhida, em MP3, e o nome da música (lido do arquivo de "tocando agora" que você escolher), para o servidor da rádio que você ativou.
-- O código de ativação, o nome deste computador, a versão do programa e o sistema, para o painel da LMA Digital (painel.lmadigital.com.br), só quando você ativa o programa.
+- O código de ativação, o nome deste computador, a versão do programa e o sistema, para o painel da LMA Digital (painel.lmadigital.com.br), quando você ativa o programa. Depois, a cada 6 horas e quando o servidor recusa a senha de envio, a credencial deste aparelho, o nome do computador, a versão e o sistema vão ao mesmo painel, para ele mostrar à LMA que o aparelho está ativo e entregar a senha nova se ela for trocada.
 - Para mostrar os ouvintes, ele consulta a página pública de status da sua rádio.
+- Atualização automática: a cada hora ele confere no GitHub (github.com/Lucas-lma03/lma-transmissor) se há versão nova. Só instala a versão assinada pela LMA Digital e conferida pela soma, de madrugada (das 2h às 5h), com a rádio fora do ar por alguns segundos. Nada é enviado nessa conferência.
 Este programa não transfere nenhuma informação a outros sistemas em rede, a não ser quando pedido pelo usuário ou por quem o instala ou opera. Não há propaganda, rastreamento nem estatística de uso.
 
 O QUE FICA NO SEU COMPUTADOR
 - Programa em %LOCALAPPDATA%\Programs\LMA Transmissor (instalação só para o seu usuário, sem pedir administrador).
-- Configuração e registros em %APPDATA%\LMA Transmissor. A senha de envio fica protegida pelo Windows (só o seu usuário, neste computador, consegue abrir).
+- Configuração e registros em %APPDATA%\LMA Transmissor. A senha de envio e a credencial do aparelho ficam protegidas pelo Windows (só o seu usuário, neste computador, consegue abrir). A atualização automática usa a subpasta "atualizacao" (removida ao desinstalar).
 - Atalho no Menu Iniciar e na Inicialização: o transmissor abre junto com o Windows para a rádio não sair do ar. Enquanto transmite, ele impede o computador de entrar em suspensão.
 - A janela do programa é servida só para este computador (127.0.0.1) e aberta no Microsoft Edge ou no Google Chrome em modo de aplicativo.
 

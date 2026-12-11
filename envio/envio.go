@@ -32,7 +32,7 @@ import (
 var raizesPEM []byte
 
 // Versao entra no User-Agent (o painel mostra qual versão cada rádio usa).
-var Versao = "0.1.2"
+var Versao = "0.2.0"
 
 // Destino é para onde vai o áudio de uma rádio.
 type Destino struct {
@@ -64,19 +64,20 @@ const (
 
 // Envio mantém a conexão de áudio. Sem conexão, o áudio novo é descartado (no ao vivo não se acumula atraso).
 type Envio struct {
-	mu           sync.Mutex
-	dest         Destino
-	trocou       chan struct{}
-	fila         chan []byte
-	situacao     atomic.Value // string
-	desde        atomic.Int64
-	ultimoErro   atomic.Value // string
-	bytes        atomic.Uint64
-	conexoes     atomic.Uint64
-	descartados  atomic.Uint64
-	ultimaOferta atomic.Int64 // última vez que chegou áudio para enviar (conectado ou não)
-	AoConectar   func()       // chamado a cada conexão nova (para reenviar o título)
-	Registro     func(string)
+	mu             sync.Mutex
+	dest           Destino
+	trocou         chan struct{}
+	fila           chan []byte
+	situacao       atomic.Value // string
+	desde          atomic.Int64
+	ultimoErro     atomic.Value // string
+	bytes          atomic.Uint64
+	conexoes       atomic.Uint64
+	descartados    atomic.Uint64
+	ultimaOferta   atomic.Int64 // última vez que chegou áudio para enviar (conectado ou não)
+	AoConectar     func()       // chamado a cada conexão nova (para reenviar o título)
+	AoRecusarSenha func()       // chamado quando o servidor recusa a senha (401)
+	Registro       func(string)
 }
 
 func Novo() *Envio {
@@ -156,6 +157,7 @@ func (e *Envio) mudar(s, erro string) {
 // Rodar mantém a conexão até ctx acabar: reconecta sempre, sem limite de tentativas.
 func (e *Envio) Rodar(ctx context.Context) {
 	tentativa := 0
+	var ocupadaDesde time.Time // primeira recusa 409/403 seguida (zera quando conecta ou muda o erro)
 	for ctx.Err() == nil {
 		d := e.destino()
 		if !d.valido() {
@@ -178,7 +180,9 @@ func (e *Envio) Rodar(ctx context.Context) {
 			}
 			continue
 		}
-		e.mudar(Conectando, "")
+		if e.situacao.Load() != Ocupada { // não pisca "Conectando" entre uma tentativa e outra
+			e.mudar(Conectando, "")
+		}
 		espera, err := e.umaConexao(ctx, d)
 		if ctx.Err() != nil {
 			break
@@ -186,10 +190,23 @@ func (e *Envio) Rodar(ctx context.Context) {
 		if err != nil {
 			e.registrar("envio: %v", err)
 		}
-		if espera == 0 { // caiu depois de estar no ar: volta logo
+		if errors.Is(err, errOcupada) {
+			if ocupadaDesde.IsZero() {
+				ocupadaDesde = time.Now()
+			}
+			var mostrar bool
+			espera, mostrar = esperaOcupada(time.Since(ocupadaDesde))
+			if mostrar {
+				e.mudar(Ocupada, "outra transmissão já está ligada nesta rádio")
+			} else {
+				e.mudar(Conectando, "")
+			}
+		} else if espera == 0 { // caiu depois de estar no ar: volta logo
 			tentativa = 0
 			espera = time.Second
+			ocupadaDesde = time.Time{}
 		} else {
+			ocupadaDesde = time.Time{}
 			tentativa++
 			if espera < 0 { // falha de rede: 1, 2, 3, 5, 5, 5... segundos
 				espera = []time.Duration{time.Second, 2 * time.Second, 3 * time.Second, 5 * time.Second}[min(tentativa-1, 3)]
@@ -217,6 +234,9 @@ func ConfigTLS(host string) *tls.Config {
 		VerifyConnection:   verificarCertificado(host),
 	}
 }
+
+// configTLS: os testes trocam por um certificado de teste.
+var configTLS = ConfigTLS
 
 var (
 	raizesUma sync.Once
@@ -255,6 +275,20 @@ func basic(d Destino) string {
 
 func hostPorta(d Destino) string { return net.JoinHostPort(d.Host, strconv.Itoa(d.Porta)) }
 
+// errOcupada: o servidor ainda tem uma transmissão nesta rádio (409 no Icecast 2.5, 403 nos antigos).
+var errOcupada = errors.New("rádio ocupada no servidor")
+
+// esperaOcupada: depois de uma queda, o servidor só solta a conexão velha quando passa o prazo dele (10 s sem
+// áudio). Nos primeiros 30 s tenta de novo a cada 1 s, sem alarmar ninguém (a janela mostra "Conectando"):
+// entra no ar no primeiro segundo livre. Passou disso, é outra transmissão de verdade (ex.: um BUTT esquecido
+// ligado): mostra "Rádio ocupada" e tenta a cada 5 s.
+func esperaOcupada(passou time.Duration) (espera time.Duration, mostrar bool) {
+	if passou < 30*time.Second {
+		return time.Second, false
+	}
+	return 5 * time.Second, true
+}
+
 // umaConexao conecta, transmite até cair e devolve quanto esperar antes da próxima tentativa:
 // 0 = estava no ar e caiu; <0 = falha de rede (espera crescente); >0 = espera fixa (senha, rádio ocupada).
 func (e *Envio) umaConexao(ctx context.Context, d Destino) (time.Duration, error) {
@@ -284,7 +318,7 @@ func (e *Envio) umaConexao(ctx context.Context, d Destino) (time.Duration, error
 		_ = tcp.SetWriteBuffer(bufferEnvio)
 		limitarRetransmissao(tcp)
 	}
-	conn := tls.Client(bruta, ConfigTLS(d.Host))
+	conn := tls.Client(bruta, configTLS(d.Host))
 	defer conn.Close()
 	go func() { <-cctx.Done(); conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
@@ -320,10 +354,14 @@ func (e *Envio) umaConexao(ctx context.Context, d Destino) (time.Duration, error
 	case codigo == 100 || codigo == 200:
 	case codigo == 401:
 		e.mudar(SenhaRecusada, "o servidor recusou a senha desta rádio")
+		if e.AoRecusarSenha != nil {
+			go e.AoRecusarSenha() // senha trocada na Central: o motor busca a nova (sem código)
+		}
 		return 30 * time.Second, errors.New("senha recusada (401)")
-	case codigo == 403:
-		e.mudar(Ocupada, "outra transmissão já está ligada nesta rádio")
-		return 10 * time.Second, errors.New("rádio ocupada (403)")
+	case codigo == 409 || codigo == 403:
+		// montagem em uso: quase sempre a nossa própria conexão anterior, que a rede travou e o servidor ainda
+		// segura até o prazo dele (10 s sem áudio). Rodar decide a espera e o que mostrar.
+		return 0, fmt.Errorf("%w (%d)", errOcupada, codigo)
 	default:
 		e.mudar(ErroServidor, fmt.Sprintf("o servidor respondeu %d", codigo))
 		return 10 * time.Second, fmt.Errorf("resposta %d", codigo)

@@ -5,6 +5,7 @@
 //
 //	guardião (sem argumentos ou --inicio): ícone da bandeja; liga o motor e o religa se ele cair.
 //	motor (--motor): áudio → MP3 → envio, título, ouvintes e a janela (servida só para 127.0.0.1).
+//	ajudante (--aplicar-atualizacao): cópia do programa que instala a versão nova sozinha (ajudante.go).
 //
 // Modos de teste (equipe LMA):
 //
@@ -42,6 +43,9 @@ func main() {
 		arqTitulo  = flag.String("titulo-arquivo", "", "teste: arquivo de 'tocando agora'")
 		mostrarVer = flag.Bool("versao", false, "mostra a versão e sai")
 		encerrar   = flag.Bool("encerrar", false, "fecha o transmissor que estiver rodando (instalador e desinstalador)")
+		aplicar    = flag.String("aplicar-atualizacao", "", "uso interno: o ajudante instala esta versão nova")
+		paraVersao = flag.String("para-versao", "", "uso interno: versão que o ajudante está instalando")
+		appAtual   = flag.String("app", "", "uso interno: programa instalado (o ajudante religa se a versão nova falhar)")
 	)
 	flag.Parse()
 	if *mostrarVer || *listar || *semJanela {
@@ -58,6 +62,8 @@ func main() {
 	switch {
 	case *encerrar:
 		os.Exit(encerrarOutraCopia())
+	case *aplicar != "":
+		os.Exit(aplicarAtualizacao(*aplicar, *paraVersao, *appAtual))
 	case *modoMotor:
 		os.Exit(rodarMotor(caminho))
 	case *listar || *semJanela:

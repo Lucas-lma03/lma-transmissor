@@ -48,11 +48,19 @@ type Estado struct {
 	Descartes     uint64        `json:"descartes"`
 	TitulosOk     uint64        `json:"titulos_ok"`
 	TitulosFalha  uint64        `json:"titulos_falha"`
+	GanhoDB       float64       `json:"ganho_db"`           // ajuste de volume
+	LimitadorDB   float64       `json:"limitador_db"`       // quanto o limitador baixa agora (0 = nada)
+	Estourando    bool          `json:"entrada_estourando"` // a entrada chega cortada (baixar na mesa)
+	// SenhaAutomatica: este PC tem a credencial da Central e pega sozinho a senha nova (ativado na 0.2.0+).
+	SenhaAutomatica bool   `json:"senha_automatica"`
+	Renovacao       string `json:"renovacao"`
 }
 
 type Motor struct {
-	Registro func(string)
-	Tom      bool // modo de teste: tom gerado no lugar da entrada (servidor/CI sem placa de som)
+	Registro        func(string)
+	Tom             bool         // modo de teste: tom gerado no lugar da entrada (servidor/CI sem placa de som)
+	EnderecoRenovar string       // padrão: ativacao.EnderecoRenovar()
+	ClienteCentral  *http.Client // padrão: cliente com 20 s
 
 	caminho string
 	ctxA    *audio.Contexto
@@ -71,6 +79,9 @@ type Motor struct {
 	ouvintes      int
 
 	nivelL, nivelR atomic.Uint64
+	ganhoDB        atomic.Uint64 // float64: lido a cada bloco de áudio sem trava
+	limitadorDB    atomic.Uint64 // float64
+	estourando     atomic.Bool
 	descartes      atomic.Uint64
 	titulosOk      atomic.Uint64
 	titulosFalha   atomic.Uint64
@@ -78,15 +89,20 @@ type Motor struct {
 	reenviarTitulo chan struct{}
 	acordarTitulo  chan struct{}
 	trocarArquivo  chan struct{}
+	recusouSenha   chan struct{}
+	renovacao      atomic.Value // string: situação da renovação da senha ("" = nada a fazer)
 }
 
 func Novo(caminhoConfig string, cfg *config.Config, ctxA *audio.Contexto) *Motor {
 	m := &Motor{caminho: caminhoConfig, cfg: cfg, ctxA: ctxA, env: envio.Novo(), ouvintes: -1,
 		trocarEntrada: make(chan struct{}, 1), reenviarTitulo: make(chan struct{}, 1), trocarArquivo: make(chan struct{}, 1),
-		acordarTitulo: make(chan struct{}, 1)}
+		acordarTitulo: make(chan struct{}, 1), recusouSenha: make(chan struct{}, 1)}
+	m.renovacao.Store("")
 	m.nivelL.Store(math.Float64bits(-90))
 	m.nivelR.Store(math.Float64bits(-90))
+	m.ganhoDB.Store(math.Float64bits(cfg.GanhoDB))
 	m.env.Registro = m.log
+	m.env.AoRecusarSenha = func() { avisar(m.recusouSenha) }
 	m.env.AoConectar = func() { // conexão nova = título vazio no servidor: o laço do título manda o atual (uma vez)
 		time.Sleep(titulosAposConectar + 100*time.Millisecond)
 		avisar(m.acordarTitulo)
@@ -125,11 +141,15 @@ func (m *Motor) Aplicar(mudar func(c *config.Config)) error {
 	if err != nil {
 		return err
 	}
+	m.ganhoDB.Store(math.Float64bits(depois.GanhoDB))
 	if antes.Entrada != depois.Entrada {
 		avisar(m.trocarEntrada)
 	}
 	if antes.ArquivoTitulo != depois.ArquivoTitulo {
 		avisar(m.trocarArquivo)
+	}
+	if antes.SenhaProtegida != depois.SenhaProtegida || antes.TokenProtegido != depois.TokenProtegido {
+		m.renovacao.Store("") // senha ou ativação nova: o aviso da renovação some
 	}
 	if antes.Host != depois.Host || antes.SenhaProtegida != depois.SenhaProtegida || antes.Porta != depois.Porta {
 		m.aplicarDestino()
@@ -161,8 +181,9 @@ func (m *Motor) ReenviarTitulo() { avisar(m.reenviarTitulo) }
 func (m *Motor) Rodar(ctx context.Context) {
 	m.aplicarDestino()
 	var wg sync.WaitGroup
-	wg.Add(4)
+	wg.Add(5)
 	go func() { defer wg.Done(); m.env.Rodar(ctx) }()
+	go func() { defer wg.Done(); m.laçoRenovacao(ctx) }()
 	go func() { defer wg.Done(); m.laçoAudio(ctx) }()
 	go func() { defer wg.Done(); m.laçoTitulo(ctx) }()
 	go func() { defer wg.Done(); m.laçoOuvintes(ctx) }()
@@ -237,7 +258,7 @@ func (m *Motor) laçoAudio(ctx context.Context) {
 				continue
 			}
 		}
-		motivo := m.consumir(ctx, f, cod)
+		motivo := m.consumir(ctx, f, cod, novoVolume(taxa))
 		f.Fechar()
 		m.zerarNivel()
 		if motivo != "" {
@@ -254,7 +275,7 @@ func (m *Motor) laçoAudio(ctx context.Context) {
 }
 
 // consumir lê os blocos até a entrada falhar, ser trocada ou ctx acabar. Devolve o motivo da falha ("" = troca/fim).
-func (m *Motor) consumir(ctx context.Context, f fonte, cod *mp3.Codificador) string {
+func (m *Motor) consumir(ctx context.Context, f fonte, cod *mp3.Codificador, vol *volume) string {
 	vigia := time.NewTicker(time.Second)
 	defer vigia.Stop()
 	for {
@@ -268,7 +289,10 @@ func (m *Motor) consumir(ctx context.Context, f fonte, cod *mp3.Codificador) str
 				return "a entrada de áudio parou de mandar som"
 			}
 		case b := <-f.blocos():
-			m.medir(b)
+			vol.processar(b, math.Float64frombits(m.ganhoDB.Load()))
+			m.limitadorDB.Store(math.Float64bits(vol.reducaoDB()))
+			m.estourando.Store(vol.entradaEstourou())
+			m.medir(b) // mede o que vai ao ar (depois do volume)
 			out, err := cod.Codificar(b)
 			if err != nil {
 				return "erro no codificador: " + err.Error()
@@ -303,6 +327,8 @@ func (m *Motor) medir(b []float32) {
 func (m *Motor) zerarNivel() {
 	m.nivelL.Store(math.Float64bits(-90))
 	m.nivelR.Store(math.Float64bits(-90))
+	m.limitadorDB.Store(math.Float64bits(0))
+	m.estourando.Store(false)
 }
 
 func abs32(x float32) float32 {
@@ -480,6 +506,8 @@ func (m *Motor) Estado() Estado {
 		Titulo: m.titulo, TituloOk: m.tituloOk, TituloErro: primeiro(m.arquivoErro, m.tituloErro), ArquivoTitulo: m.cfg.ArquivoTitulo,
 		Ouvintes: m.ouvintes, Kbps: m.cfg.Kbps, Bytes: m.env.Bytes(), Conexoes: m.env.Conexoes(),
 		Descartes: m.env.Descartados(), TitulosOk: m.titulosOk.Load(), TitulosFalha: m.titulosFalha.Load(),
+		SenhaAutomatica: m.cfg.TokenProtegido != "", Renovacao: m.renovacao.Load().(string),
+		GanhoDB: m.cfg.GanhoDB, LimitadorDB: math.Float64frombits(m.limitadorDB.Load()), Estourando: m.estourando.Load(),
 	}
 	if !m.semSinalDesde.IsZero() {
 		e.SemSinalDesde = m.semSinalDesde.Unix()

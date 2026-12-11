@@ -23,13 +23,37 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 	"unicode/utf8"
 )
 
-// Endereco é o endereço oficial da ativação na Central.
-const Endereco = "https://painel.lmadigital.com.br/api/transmissor/ativar"
+// BasePadrao é o painel oficial (Central da LMA).
+const BasePadrao = "https://painel.lmadigital.com.br"
+
+// basePainel: a equipe pode apontar para a prévia do painel nos testes (variável LMA_PAINEL), mas só para um
+// painel da LMA em https; qualquer outra coisa volta ao oficial.
+func basePainel(env string) string {
+	if env == "" {
+		return BasePadrao
+	}
+	u, err := url.Parse(env)
+	if err != nil || u.Scheme != "https" || u.Port() != "" || (u.Path != "" && u.Path != "/") ||
+		!strings.HasSuffix(u.Hostname(), ".lmadigital.com.br") {
+		return BasePadrao
+	}
+	return "https://" + u.Hostname()
+}
+
+func Base() string { return basePainel(os.Getenv("LMA_PAINEL")) }
+
+// EnderecoAtivar e EnderecoRenovar: rotas do transmissor na Central (contrato com a aba Central · Painel LMA).
+func EnderecoAtivar() string  { return Base() + "/api/transmissor/ativar" }
+func EnderecoRenovar() string { return Base() + "/api/transmissor/renovar" }
+
+// ErrAparelhoRecusado: a Central não reconhece mais este PC (desativado no painel ou ativado em outro PC).
+var ErrAparelhoRecusado = errors.New("a LMA desativou este transmissor: peça um código novo")
 
 type Pedido struct {
 	Codigo   string `json:"codigo"`
@@ -49,6 +73,29 @@ type Resposta struct {
 	Ouvinte  string `json:"ouvinte"`
 	Kbps     int    `json:"kbps"`
 	Taxa     int    `json:"taxa"`
+	// AparelhoToken (desde a 0.2.0): credencial deste PC na Central. Com ela o transmissor pega sozinho a senha
+	// nova depois de um "Trocar senha" no painel, sem código. Vem só na ativação.
+	AparelhoToken string `json:"aparelho_token,omitempty"`
+}
+
+// PedidoRenovar: o transmissor pede a senha atual da rádio (depois de uma recusa 401) ou só avisa que está vivo.
+type PedidoRenovar struct {
+	Token    string `json:"token"`
+	Aparelho string `json:"aparelho"`
+	Versao   string `json:"versao"`
+	Sistema  string `json:"sistema"`
+}
+
+func tokenValido(t string) bool {
+	if len(t) < 40 || len(t) > 64 {
+		return false
+	}
+	for _, r := range t {
+		if !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return true
 }
 
 // NormalizarCodigo: maiúsculas, sem espaços; só letras, números e hífen.
@@ -100,6 +147,9 @@ func (r *Resposta) Validar() error {
 		return errors.New("qualidade (kbps) inválida")
 	case r.Taxa != 44100 && r.Taxa != 48000:
 		return errors.New("taxa de amostragem inválida")
+	}
+	if r.AparelhoToken != "" && !tokenValido(r.AparelhoToken) {
+		return errors.New("credencial do aparelho inválida")
 	}
 	u, err := url.Parse(r.Ouvinte)
 	if err != nil || u.Scheme != "https" || !strings.HasSuffix(u.Hostname(), ".lmadigital.com.br") {
@@ -169,4 +219,43 @@ func erroDaCentral(status int, dados []byte) error {
 	default:
 		return fmt.Errorf("o painel respondeu %d. Avise a LMA", status)
 	}
+}
+
+// Renovar pede à Central a senha atual da rádio com a credencial deste PC. 401/403 = ErrAparelhoRecusado.
+func Renovar(ctx context.Context, cliente *http.Client, endereco string, p PedidoRenovar) (*Resposta, error) {
+	if !tokenValido(p.Token) {
+		return nil, ErrAparelhoRecusado
+	}
+	corpo, _ := json.Marshal(p)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endereco, bytes.NewReader(corpo))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "LMA-Transmissor/"+p.Versao)
+	if cliente == nil {
+		cliente = &http.Client{Timeout: 20 * time.Second}
+	}
+	resp, err := cliente.Do(req)
+	if err != nil {
+		return nil, errors.New("o painel da LMA não respondeu")
+	}
+	defer resp.Body.Close()
+	dados, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	switch {
+	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
+		return nil, ErrAparelhoRecusado
+	case resp.StatusCode != http.StatusOK:
+		return nil, erroDaCentral(resp.StatusCode, dados)
+	}
+	var r Resposta
+	if err := json.Unmarshal(dados, &r); err != nil {
+		return nil, errors.New("o painel respondeu num formato inesperado")
+	}
+	r.AparelhoToken = "" // a renovação nunca troca a credencial
+	if err := r.Validar(); err != nil {
+		return nil, fmt.Errorf("o painel mandou dados que não passaram na conferência (%v)", err)
+	}
+	return &r, nil
 }

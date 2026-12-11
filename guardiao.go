@@ -33,6 +33,10 @@ type instancia struct {
 
 func arqInstancia() string { return filepath.Join(config.Pasta(), "instancia.json") }
 
+// perfilJanela: perfil do Edge/Chrome só da janela do transmissor. Nome novo na 0.2.0 para valer o tamanho
+// compacto (o perfil antigo guardava a janela alta da 0.1).
+const perfilJanela = "janela-0.2"
+
 type guardiao struct {
 	caminho  string
 	registro func(string)
@@ -61,8 +65,13 @@ func rodarGuardiao(caminho string, inicio bool) int {
 	if liberar != nil {
 		defer liberar()
 	}
-	g := &guardiao{caminho: caminho, registro: registro, token: senhaDaSessao()}
-	if err := g.sortearPorta(); err != nil {
+	anterior := sessaoAnterior()
+	token := anterior.Token
+	if !tokenDaSessaoValido(token) {
+		token = senhaDaSessao()
+	}
+	g := &guardiao{caminho: caminho, registro: registro, token: token}
+	if err := g.sortearPorta(anterior.Porta); err != nil {
 		registro("guardião: sem porta livre para a janela: " + err.Error())
 		return 1
 	}
@@ -76,6 +85,27 @@ func rodarGuardiao(caminho string, inicio bool) int {
 	return 0
 }
 
+// sessaoAnterior: porta e senha da janela da última vez. Reusadas, a janela que estiver aberta continua funcionando
+// depois de uma atualização ou de o transmissor ser religado (o arquivo fica na pasta do usuário, 0600, como a
+// instancia.json; senha nova se o arquivo faltar ou estiver estranho).
+func sessaoAnterior() instancia {
+	var i instancia
+	if b, err := os.ReadFile(arqSessao()); err == nil {
+		_ = json.Unmarshal(b, &i)
+	}
+	return i
+}
+
+func arqSessao() string { return filepath.Join(config.Pasta(), "sessao.json") }
+
+func tokenDaSessaoValido(t string) bool {
+	if len(t) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(t)
+	return err == nil
+}
+
 func senhaDaSessao() string {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
@@ -84,8 +114,16 @@ func senhaDaSessao() string {
 	return hex.EncodeToString(b)
 }
 
-func (g *guardiao) sortearPorta() error {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+// sortearPorta: tenta a porta preferida (a da última vez); ocupada, sorteia outra.
+func (g *guardiao) sortearPorta(preferida int) error {
+	var ln net.Listener
+	var err error
+	if preferida >= 1024 && preferida <= 65535 {
+		ln, err = net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", preferida))
+	}
+	if ln == nil {
+		ln, err = net.Listen("tcp", "127.0.0.1:0")
+	}
 	if err != nil {
 		return err
 	}
@@ -96,11 +134,16 @@ func (g *guardiao) sortearPorta() error {
 	g.mu.Unlock()
 	b, _ := json.Marshal(instancia{Porta: p, Token: g.token, PID: os.Getpid()})
 	_ = os.MkdirAll(config.Pasta(), 0o700)
-	tmp := arqInstancia() + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
+	for _, arq := range []string{arqSessao(), arqInstancia()} {
+		tmp := arq + ".tmp"
+		if err := os.WriteFile(tmp, b, 0o600); err != nil {
+			return err
+		}
+		if err := os.Rename(tmp, arq); err != nil {
+			return err
+		}
 	}
-	return os.Rename(tmp, arqInstancia())
+	return nil
 }
 
 func (g *guardiao) url(caminho string) string {
@@ -110,7 +153,7 @@ func (g *guardiao) url(caminho string) string {
 }
 
 func (g *guardiao) abrirJanela() {
-	if err := sistema.AbrirJanela(g.url("/entrar?t="+g.token), filepath.Join(config.Pasta(), "janela")); err != nil {
+	if err := sistema.AbrirJanela(g.url("/entrar?t="+g.token), filepath.Join(config.Pasta(), perfilJanela)); err != nil {
 		g.registro("guardião: não abri a janela: " + err.Error())
 	}
 }
@@ -126,7 +169,7 @@ func abrirJanelaDaOutraCopia(registro func(string)) {
 		return
 	}
 	url := fmt.Sprintf("http://127.0.0.1:%d/entrar?t=%s", i.Porta, i.Token)
-	if err := sistema.AbrirJanela(url, filepath.Join(config.Pasta(), "janela")); err != nil {
+	if err := sistema.AbrirJanela(url, filepath.Join(config.Pasta(), perfilJanela)); err != nil {
 		registro("guardião: não abri a janela da outra cópia: " + err.Error())
 	}
 }
@@ -157,6 +200,9 @@ func (g *guardiao) prontaBandeja(abrirAgora bool) {
 	}()
 	go g.supervisionar(abrirAgora)
 	go g.acompanhar()
+	if runtime.GOOS == "windows" {
+		go g.vigiarAtualizacao()
+	}
 }
 
 func (g *guardiao) trocarIcone(tom, dica string) {
@@ -282,7 +328,7 @@ func (g *guardiao) supervisionar(abrirAgora bool) {
 		}
 		if codigo == saidaPortaOcupa {
 			g.registro("guardião: porta da janela ocupada; sorteando outra")
-			_ = g.sortearPorta()
+			_ = g.sortearPorta(0)
 			continue
 		}
 		if time.Since(inicio) > time.Minute {

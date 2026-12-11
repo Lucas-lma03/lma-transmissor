@@ -28,6 +28,8 @@ type Config struct {
 	Entrada        audio.Entrada `json:"entrada"`
 	ArquivoTitulo  string        `json:"arquivo_titulo"`
 	AtivadoEm      string        `json:"ativado_em"`
+	GanhoDB        float64       `json:"ganho_db"`        // ajuste de volume na janela (0 = como chega da mesa)
+	TokenProtegido string        `json:"token_protegido"` // credencial do aparelho na Central (renova a senha sozinho)
 }
 
 // Pasta onde ficam config e registros.
@@ -115,6 +117,36 @@ func (c *Config) DefinirSenha(s string) error {
 	}
 	c.SenhaProtegida = base64.StdEncoding.EncodeToString(p)
 	return nil
+}
+
+// DefinirToken guarda a credencial do aparelho protegida como a senha ("" apaga).
+func (c *Config) DefinirToken(t string) error {
+	if t == "" {
+		c.TokenProtegido = ""
+		return nil
+	}
+	p, err := proteger([]byte(t))
+	if err != nil {
+		return err
+	}
+	c.TokenProtegido = base64.StdEncoding.EncodeToString(p)
+	return nil
+}
+
+// Token devolve a credencial do aparelho ("" se a ativação foi antes da 0.2.0 ou manual).
+func (c *Config) Token() string {
+	if c.TokenProtegido == "" {
+		return ""
+	}
+	b, err := base64.StdEncoding.DecodeString(c.TokenProtegido)
+	if err != nil {
+		return ""
+	}
+	t, err := desproteger(b)
+	if err != nil {
+		return ""
+	}
+	return string(t)
 }
 
 func (c *Config) Senha() (string, error) {
