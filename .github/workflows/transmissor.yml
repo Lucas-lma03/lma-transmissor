@@ -262,7 +262,8 @@ jobs:
             if (-not (EsperarVersao "9.9.9" 240)) { throw "não se atualizou sozinha para a 9.9.9" }
             $final = (Get-Content "$cfgDir\config.json" -Raw | ConvertFrom-Json).arquivo_titulo
             if ($final -ne $antes) { throw "a configuração não sobreviveu à atualização automática" }
-            if (-not (Select-String -Path "$cfgDir\registros\atualizacao.log" -SimpleMatch "atualização concluída")) { throw "o ajudante não registrou a conclusão" }
+            $ok = $false; for ($i = 0; $i -lt 30 -and -not $ok; $i++) { if (Select-String -Path "$cfgDir\registros\atualizacao.log" -SimpleMatch "atualização concluída" -ErrorAction SilentlyContinue) { $ok = $true } else { Start-Sleep 1 } }
+            if (-not $ok) { throw "o ajudante não registrou a conclusão em 30 s" }
             "atualização automática $env:VERSAO -> 9.9.9: ok (configuração mantida)"
 
             # 6) desinstalar: nada rodando e nada da atualização sobrando
