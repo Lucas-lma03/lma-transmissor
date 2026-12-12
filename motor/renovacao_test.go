@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"lmadigital.com.br/transmissor/ativacao"
 	"lmadigital.com.br/transmissor/config"
@@ -128,5 +129,24 @@ func TestSemCredencialNaoChamaACentral(t *testing.T) {
 	}
 	if e := m.Estado(); e.SenhaAutomatica {
 		t.Fatal("disse que a senha é automática sem credencial")
+	}
+}
+
+// Desde a 0.2.1 o aviso leva o quadro "Volta sozinho" (contrato com a Central, 11/12/2026).
+func TestVistoLevaASaude(t *testing.T) {
+	var recebido ativacao.PedidoRenovar
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&recebido)
+		w.WriteHeader(429)
+	}))
+	defer srv.Close()
+	m := motorAtivado(t, tokenTeste)
+	m.EnderecoRenovar = srv.URL
+	m.renovar(context.Background(), false)
+	if recebido.Saude == nil {
+		t.Fatal("o aviso não levou a saúde do PC")
+	}
+	if _, err := time.Parse(time.RFC3339, recebido.Saude.HoraPC); err != nil {
+		t.Fatalf("hora do PC fora do formato combinado: %q", recebido.Saude.HoraPC)
 	}
 }

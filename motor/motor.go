@@ -17,6 +17,7 @@ import (
 	"lmadigital.com.br/transmissor/config"
 	"lmadigital.com.br/transmissor/envio"
 	"lmadigital.com.br/transmissor/mp3"
+	"lmadigital.com.br/transmissor/sistema"
 	"lmadigital.com.br/transmissor/titulo"
 )
 
@@ -52,8 +53,9 @@ type Estado struct {
 	LimitadorDB   float64       `json:"limitador_db"`       // quanto o limitador baixa agora (0 = nada)
 	Estourando    bool          `json:"entrada_estourando"` // a entrada chega cortada (baixar na mesa)
 	// SenhaAutomatica: este PC tem a credencial da Central e pega sozinho a senha nova (ativado na 0.2.0+).
-	SenhaAutomatica bool   `json:"senha_automatica"`
-	Renovacao       string `json:"renovacao"`
+	SenhaAutomatica bool           `json:"senha_automatica"`
+	Saude           *sistema.Saude `json:"saude,omitempty"` // quadro "Volta sozinho" (0.2.1)
+	Renovacao       string         `json:"renovacao"`
 }
 
 type Motor struct {
@@ -512,6 +514,7 @@ func (m *Motor) Estado() Estado {
 	if !m.semSinalDesde.IsZero() {
 		e.SemSinalDesde = m.semSinalDesde.Unix()
 	}
+	e.Saude = saudeRecente()
 	return e
 }
 
@@ -527,4 +530,21 @@ func primeiro(textos ...string) string {
 func itoa(n int) string {
 	b, _ := json.Marshal(n)
 	return string(b)
+}
+
+// saudeRecente: o quadro "Volta sozinho" lê o registro do Windows; a janela pergunta a cada segundo, então guarda 30 s.
+var saudeGuardada struct {
+	sync.Mutex
+	em time.Time
+	s  sistema.Saude
+}
+
+func saudeRecente() *sistema.Saude {
+	saudeGuardada.Lock()
+	defer saudeGuardada.Unlock()
+	if time.Since(saudeGuardada.em) > 30*time.Second {
+		saudeGuardada.s, saudeGuardada.em = sistema.SaudeAgora(), time.Now()
+	}
+	s := saudeGuardada.s
+	return &s
 }

@@ -45,6 +45,7 @@ func main() {
 		encerrar   = flag.Bool("encerrar", false, "fecha o transmissor que estiver rodando (instalador e desinstalador)")
 		aplicar    = flag.String("aplicar-atualizacao", "", "uso interno: o ajudante instala esta versão nova")
 		paraVersao = flag.String("para-versao", "", "uso interno: versão que o ajudante está instalando")
+		exigirNoAr = flag.Bool("exigir-no-ar", false, "uso interno do ajudante: a versão nova tem de entrar no ar em 2 min")
 		appAtual   = flag.String("app", "", "uso interno: programa instalado (o ajudante religa se a versão nova falhar)")
 	)
 	flag.Parse()
@@ -63,15 +64,22 @@ func main() {
 	case *encerrar:
 		os.Exit(encerrarOutraCopia())
 	case *aplicar != "":
-		os.Exit(aplicarAtualizacao(*aplicar, *paraVersao, *appAtual))
+		os.Exit(aplicarAtualizacao(*aplicar, *paraVersao, *appAtual, *exigirNoAr))
 	case *modoMotor:
 		os.Exit(rodarMotor(caminho))
 	case *listar || *semJanela:
 		os.Exit(rodarTeste(caminho, *listar, *senhaEnv, *tom, *duracao, *arqTitulo))
 	default:
+		if versaoQuebrada == "sim" {
+			os.Exit(3) // variante da esteira: versão "ruim" que nunca liga (prova a volta para a anterior)
+		}
 		os.Exit(rodarGuardiao(caminho, *inicio))
 	}
 }
+
+// versaoQuebrada: só nas variantes de teste da esteira (-X main.versaoQuebrada=sim). Nunca nas versões publicadas:
+// a esteira de publicação confere que o programa publicado liga.
+var versaoQuebrada string
 
 // rodarTeste: modos de linha de comando da equipe (sem bandeja e sem janela).
 func rodarTeste(caminho string, listar bool, senhaEnv string, tom bool, duracao time.Duration, arqTitulo string) int {

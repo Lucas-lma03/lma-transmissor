@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"lmadigital.com.br/transmissor/sistema"
 	"net/http"
 	"net/url"
 	"os"
@@ -80,10 +81,11 @@ type Resposta struct {
 
 // PedidoRenovar: o transmissor pede a senha atual da rádio (depois de uma recusa 401) ou só avisa que está vivo.
 type PedidoRenovar struct {
-	Token    string `json:"token"`
-	Aparelho string `json:"aparelho"`
-	Versao   string `json:"versao"`
-	Sistema  string `json:"sistema"`
+	Token    string         `json:"token"`
+	Aparelho string         `json:"aparelho"`
+	Versao   string         `json:"versao"`
+	Sistema  string         `json:"sistema"`
+	Saude    *sistema.Saude `json:"saude,omitempty"` // desde a 0.2.1: o PC volta sozinho depois de queda?
 }
 
 func tokenValido(t string) bool {

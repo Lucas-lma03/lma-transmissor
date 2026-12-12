@@ -61,6 +61,15 @@ Name: "{userprograms}\LMA Transmissor"; Filename: "{app}\lma-transmissor.exe"; C
 Name: "{userstartup}\LMA Transmissor"; Filename: "{app}\lma-transmissor.exe"; Parameters: "--inicio"; Comment: "Liga o transmissor junto com o Windows"
 Name: "{userdesktop}\LMA Transmissor"; Filename: "{app}\lma-transmissor.exe"; Tasks: atalhoarea
 
+[Registry]
+; desde a 0.2.1: segunda entrada para ligar com o Windows (se alguém desligar o atalho da pasta Inicializar).
+; As duas usam --inicio; a segunda a chegar sai calada.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "LMA Transmissor"; ValueData: """{app}\lma-transmissor.exe"" --inicio"; Flags: uninsdeletevalue
+; desliga a tela "Vamos terminar de configurar seu dispositivo" que o Windows mostra depois de atualizações
+; (ela cobre a área de trabalho e atrasa a volta da rádio sem ninguém no PC). Só deste usuário.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\UserProfileEngagement"; ValueType: dword; ValueName: "ScoobeSystemSettingEnabled"; ValueData: 0; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager"; ValueType: dword; ValueName: "SubscribedContent-310093Enabled"; ValueData: 0; Flags: uninsdeletevalue
+
 [Run]
 ; instalação normal: abre a janela no fim (caixa marcada). Silenciosa (atualização automática, desde a 0.2.0):
 ; liga o transmissor do jeito de quando o Windows abre, sem janela se a rádio já estiver ativada.

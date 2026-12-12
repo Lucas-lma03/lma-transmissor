@@ -165,6 +165,10 @@ function mostrar(e) {
   texto("d-placa", e.taxa_aparelho ? `${e.entrada_nome} · ${e.taxa_aparelho} Hz` : e.entrada_nome);
   texto("d-volume", db(ganho));
   texto("d-senha", e.senha_automatica ? "ligada: senha nova chega sozinha da LMA" : "desligada (ative com um código novo para ligar)");
+  const sd = e.saude || {};
+  texto("d-inicio", e.saude ? (sd.inicio_com_windows ? "sim" : "não: o atalho de inicialização foi desligado") : "—");
+  texto("d-login", e.saude ? (sd.login_automatico ? "sim" : "não: depois de faltar energia, alguém precisa entrar no Windows") : "—");
+  texto("d-ligado", e.saude && sd.windows_ligado_ha_s > 0 ? duracao(sd.windows_ligado_ha_s) : "—");
   texto("d-bytes", tamanho(e.bytes || 0));
   texto("d-conexoes", String(e.conexoes || 0));
   texto("d-titulos", `${e.titulos_ok} ok${e.titulos_falha ? ` · ${e.titulos_falha} com falha` : ""}`);

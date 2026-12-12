@@ -59,6 +59,9 @@ func rodarGuardiao(caminho string, inicio bool) int {
 		registro("guardião: trava: " + err.Error())
 	}
 	if !ok && err == nil {
+		if inicio {
+			return 0 // ligou com o Windows pelas duas entradas (atalho e registro Run): a segunda sai calada
+		}
 		abrirJanelaDaOutraCopia(registro) // clicou no atalho com o transmissor já rodando
 		return 0
 	}
@@ -198,11 +201,12 @@ func (g *guardiao) prontaBandeja(abrirAgora bool) {
 			}
 		}
 	}()
-	go g.supervisionar(abrirAgora)
-	go g.acompanhar()
 	if runtime.GOOS == "windows" {
-		go g.vigiarAtualizacao()
+		go g.ligarComAtualizacao(abrirAgora) // confere a atualização das 4h pendente antes de ligar o motor
+	} else {
+		go g.supervisionar(abrirAgora)
 	}
+	go g.acompanhar()
 }
 
 func (g *guardiao) trocarIcone(tom, dica string) {

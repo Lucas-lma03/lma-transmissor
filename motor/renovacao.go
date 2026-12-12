@@ -3,6 +3,7 @@ package motor
 import (
 	"context"
 	"errors"
+	"lmadigital.com.br/transmissor/sistema"
 	"net/http"
 	"os"
 	"runtime"
@@ -71,6 +72,7 @@ func (m *Motor) renovar(ctx context.Context, recusada bool) {
 		m.renovacao.Store(RenovacaoBuscando)
 	}
 	aparelho, _ := os.Hostname()
+	saude := sistema.SaudeAgora()
 	cctx, cancelar := context.WithTimeout(ctx, 25*time.Second)
 	defer cancelar()
 	cli := m.ClienteCentral
@@ -78,7 +80,7 @@ func (m *Motor) renovar(ctx context.Context, recusada bool) {
 		cli = &http.Client{Timeout: 20 * time.Second}
 	}
 	r, err := ativacao.Renovar(cctx, cli, m.enderecoRenovar(),
-		ativacao.PedidoRenovar{Token: token, Aparelho: aparelho, Versao: envio.Versao, Sistema: runtime.GOOS})
+		ativacao.PedidoRenovar{Token: token, Aparelho: aparelho, Versao: envio.Versao, Sistema: runtime.GOOS, Saude: &saude})
 	switch {
 	case errors.Is(err, ativacao.ErrAparelhoRecusado):
 		m.renovacao.Store(RenovacaoRecusada)

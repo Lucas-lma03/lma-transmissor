@@ -56,10 +56,14 @@ jobs:
           # a = mesma versão, em modo de teste (aceita chave e endereço de manifesto da esteira)
           # b = "9.9.9", a versão nova que a esteira publica num servidor local para a "a" se atualizar sozinha
           M=lmadigital.com.br/transmissor
-          mkdir -p dist-teste/a dist-teste/b
+          mkdir -p dist-teste/a dist-teste/b dist-teste/c dist-teste/d
           export CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC="$CC_WINDOWS"
           go build -trimpath -ldflags "-H windowsgui -X $M/atualizacao.modoTeste=sim" -o dist-teste/a/lma-transmissor.exe .
           go build -trimpath -ldflags "-H windowsgui -X $M/atualizacao.modoTeste=sim -X $M/envio.Versao=9.9.9" -o dist-teste/b/lma-transmissor.exe .
+          # c = "9.9.8" quebrada de propósito (nunca liga): a versão instalada tem de voltar sozinha
+          go build -trimpath -ldflags "-H windowsgui -X $M/atualizacao.modoTeste=sim -X $M/envio.Versao=9.9.8 -X main.versaoQuebrada=sim" -o dist-teste/c/lma-transmissor.exe .
+          # d = "9.9.7": atualização das 4h pendente; entra assim que o servidor de versões volta (volta da internet)
+          go build -trimpath -ldflags "-H windowsgui -X $M/atualizacao.modoTeste=sim -X $M/envio.Versao=9.9.7" -o dist-teste/d/lma-transmissor.exe .
       - uses: actions/upload-artifact@v4
         with:
           name: transmissor-dist
@@ -193,6 +197,12 @@ jobs:
             if (-not $p.WaitForExit(180000)) { throw "o instalador $arq não terminou em 3 min" }
             if ($p.ExitCode -ne 0) { throw "o instalador $arq saiu com código $($p.ExitCode)" }
           }
+          function NoRegistro($nome, $texto) {   # registro que ainda não existe = "não achou" (o Select-String
+            # num arquivo que falta para o passo inteiro com $ErrorActionPreference = "Stop", mesmo com SilentlyContinue)
+            $arq = "$cfgDir\registros\$nome"
+            if (-not (Test-Path -LiteralPath $arq)) { return $false }
+            return [bool](Select-String -LiteralPath $arq -SimpleMatch $texto -ErrorAction SilentlyContinue)
+          }
           function Registros {
             foreach ($n in @("guardiao", "atualizacao", "transmissor")) {
               "----- $n.log -----"; Get-Content "$cfgDir\registros\$n.log" -Tail 40 -ErrorAction SilentlyContinue
@@ -203,8 +213,12 @@ jobs:
             $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
             & $iscc /Q "/DVersao=$env:VERSAO" "/DOrigem=..\dist-teste\a" instalador\lma-transmissor.iss; if ($LASTEXITCODE) { throw "iscc a" }
             & $iscc /Q "/DVersao=9.9.9" "/DOrigem=..\dist-teste\b" instalador\lma-transmissor.iss; if ($LASTEXITCODE) { throw "iscc b" }
+            & $iscc /Q "/DVersao=9.9.8" "/DOrigem=..\dist-teste\c" instalador\lma-transmissor.iss; if ($LASTEXITCODE) { throw "iscc c" }
+            & $iscc /Q "/DVersao=9.9.7" "/DOrigem=..\dist-teste\d" instalador\lma-transmissor.iss; if ($LASTEXITCODE) { throw "iscc d" }
             $instA = (Resolve-Path "dist-teste\a\LMA-Transmissor-Instalador-$env:VERSAO.exe").Path
             $instB = (Resolve-Path "dist-teste\b\LMA-Transmissor-Instalador-9.9.9.exe").Path
+            $instC = (Resolve-Path "dist-teste\c\LMA-Transmissor-Instalador-9.9.8.exe").Path
+            $instD = (Resolve-Path "dist-teste\d\LMA-Transmissor-Instalador-9.9.7.exe").Path
 
             # 1) a 0.1.2 publicada (a que está nos PCs das rádios), conferida pela soma publicada
             $rel = "https://github.com/Lucas-lma03/lma-transmissor/releases/download/v0.1.2"
@@ -245,26 +259,85 @@ jobs:
             $depois = (Get-Content "$cfgDir\config.json" -Raw | ConvertFrom-Json).arquivo_titulo
             if ($depois -ne $antes) { throw "a configuração não sobreviveu à troca ($antes -> $depois)" }
             if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\LMA Transmissor.lnk")) { throw "sumiu o atalho da inicialização" }
+            $run = (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue)."LMA Transmissor"
+            if (-not $run -or $run -notlike "*--inicio*") { throw "faltou a segunda entrada de ligar com o Windows (registro Run): $run" }
+            $scoobe = (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\UserProfileEngagement" -ErrorAction SilentlyContinue).ScoobeSystemSettingEnabled
+            if ($scoobe -ne 0) { throw "a tela Vamos terminar de configurar não foi desligada ($scoobe)" }
+            # as duas entradas de ligar com o Windows juntas: a segunda sai calada e não abre outra cópia
+            Start-Process "$env:LOCALAPPDATA\Programs\LMA Transmissor\lma-transmissor.exe" -ArgumentList "--inicio" -Wait
+            if (@(Get-Process lma-transmissor -ErrorAction SilentlyContinue).Count -gt 2) { throw "a segunda entrada abriu outra cópia" }
+            $s = (Estado).saude
+            if (-not $s -or -not $s.inicio_com_windows -or -not $s.hora_pc) { throw "o quadro Volta sozinho veio incompleto: $($s | ConvertTo-Json -Compress)" }
+            "ligar com o Windows: atalho + registro Run, segunda entrada calada, tela pós-atualização desligada, quadro Volta sozinho ok"
             "troca 0.1.2 -> $env:VERSAO por cima: ok (configuração mantida)"
 
             # 4) manifesto com assinatura de outra chave: nada pode acontecer
             Start-Sleep 40
             $e = Estado
             if (-not $e -or $e.versao -ne $env:VERSAO) { throw "instalou (ou caiu) com manifesto de outra chave: $($e.versao)" }
-            if (-not (Select-String -Path "$cfgDir\registros\guardiao.log" -SimpleMatch "assinatura do manifesto inválida")) { throw "não registrou a recusa da assinatura" }
+            if (-not (NoRegistro "guardiao.log" "assinatura do manifesto inválida")) { throw "não registrou a recusa da assinatura" }
             "manifesto com assinatura errada: recusado"
 
-            # 5) manifesto certo: atualiza sozinha para a 9.9.9 e mantém a configuração
+            # 4b) versão quebrada de propósito (9.9.8): a instalada tem de voltar sozinha, com a configuração
             $env:TRANSMISSOR_CHAVE_ATUALIZACAO = Get-Content "$env:RUNNER_TEMP\priv.txt" -Raw
-            go run ./ferramentas/atualizacao-lma publicar --instalador $instB --versao 9.9.9 --url $url --quando agora --chave-publica $pub --saida $srv
-            if ($LASTEXITCODE) { throw "manifesto (chave certa)" }
+            go run ./ferramentas/atualizacao-lma publicar --instalador $instC --versao 9.9.8 --url "http://127.0.0.1:8765/LMA-Transmissor-Instalador-9.9.8.exe" --quando agora --chave-publica $pub --saida $srv
+            if ($LASTEXITCODE) { throw "manifesto (9.9.8)" }
             Remove-Item Env:TRANSMISSOR_CHAVE_ATUALIZACAO
-            if (-not (EsperarVersao "9.9.9" 240)) { throw "não se atualizou sozinha para a 9.9.9" }
+            Copy-Item $instC "$srv\LMA-Transmissor-Instalador-9.9.8.exe"
+            $ok = $false; for ($i = 0; $i -lt 300 -and -not $ok; $i++) { if (NoRegistro "atualizacao.log" "versão $env:VERSAO devolvida") { $ok = $true } else { Start-Sleep 1 } }
+            if (-not $ok) { throw "a versão quebrada não foi desfeita em 5 min" }
+            if (-not (EsperarVersao $env:VERSAO 60)) { throw "depois de desfazer a 9.9.8, a $env:VERSAO não voltou" }
+            $volta = (Get-Content "$cfgDir\config.json" -Raw | ConvertFrom-Json).arquivo_titulo
+            if ($volta -ne $antes) { throw "a configuração não sobreviveu à volta" }
+            "versão quebrada 9.9.8: desfeita sozinha, $env:VERSAO no ar de novo (configuração mantida)"
+
+            function Dever4h {   # o PC "estava desligado ou sem internet às 4h": apaga a conferência das 4h
+              [IO.File]::WriteAllText("$cfgDir\atualizacao\estado.json", '{"ultima_conferencia":"2020-01-01T00:00:00Z"}', [Text.UTF8Encoding]::new($false))
+            }
+            function PublicarManifesto($arq, $versao) {
+              $env:TRANSMISSOR_CHAVE_ATUALIZACAO = Get-Content "$env:RUNNER_TEMP\priv.txt" -Raw
+              go run ./ferramentas/atualizacao-lma publicar --instalador $arq --versao $versao --url "http://127.0.0.1:8765/LMA-Transmissor-Instalador-$versao.exe" --quando madrugada --chave-publica $pub --saida $srv
+              $c = $LASTEXITCODE
+              Remove-Item Env:TRANSMISSOR_CHAVE_ATUALIZACAO
+              if ($c) { throw "manifesto ($versao)" }
+              Copy-Item $arq "$srv\LMA-Transmissor-Instalador-$versao.exe" -Force
+            }
+
+            # 5) a rádio perdeu as 4h e a internet volta: instala na hora, sem esperar as 4h seguintes
+            Stop-Process -Id $py.Id -Force -ErrorAction SilentlyContinue   # sem internet: o servidor de versões cai
+            PublicarManifesto $instD "9.9.7"
+            Dever4h
+            Start-Sleep 40
+            $e = Estado
+            if (-not $e -or $e.versao -ne $env:VERSAO) { throw "sem servidor de versões, trocou de versão ou caiu: $($e.versao)" }
+            $py = Start-Process python -ArgumentList "-m","http.server","8765","--bind","127.0.0.1","--directory",$srv -PassThru -WindowStyle Hidden
+            if (-not (EsperarVersao "9.9.7" 120)) { throw "a internet voltou e a atualização pendente não entrou" }
             $final = (Get-Content "$cfgDir\config.json" -Raw | ConvertFrom-Json).arquivo_titulo
             if ($final -ne $antes) { throw "a configuração não sobreviveu à atualização automática" }
-            $ok = $false; for ($i = 0; $i -lt 30 -and -not $ok; $i++) { if (Select-String -Path "$cfgDir\registros\atualizacao.log" -SimpleMatch "atualização concluída" -ErrorAction SilentlyContinue) { $ok = $true } else { Start-Sleep 1 } }
-            if (-not $ok) { throw "o ajudante não registrou a conclusão em 30 s" }
-            "atualização automática $env:VERSAO -> 9.9.9: ok (configuração mantida)"
+            $ok = $false; for ($i = 0; $i -lt 30 -and -not $ok; $i++) { if (NoRegistro "atualizacao.log" "versão 9.9.7 ligada") { $ok = $true } else { Start-Sleep 1 } }
+            if (-not $ok) { throw "o ajudante não registrou a conclusão da 9.9.7 em 30 s" }
+            if (-not (NoRegistro "guardiao.log" "não atualizou às 4h")) { if (-not (NoRegistro "guardiao.log" "são 4h: instalando a versão 9.9.7")) { throw "não registrou o motivo da atualização" } }
+            "4h perdidas + internet de volta: $env:VERSAO -> 9.9.7 na hora (configuração mantida)"
+
+            # 5b) faltou energia e o PC volta com a atualização das 4h pendente: instala ANTES de o motor ligar
+            Get-Process lma-transmissor -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep 3
+            PublicarManifesto $instB "9.9.9"
+            Dever4h
+            Start-Process "$pasta\lma-transmissor.exe" -ArgumentList "--inicio"
+            $ok = $false
+            for ($k = 0; $k -lt 240 -and -not $ok; $k++) {
+              Start-Sleep 1; $e = Estado
+              if ($e -and $e.versao -eq "9.9.7") { throw "o motor da 9.9.7 ligou antes de instalar a atualização pendente" }
+              if ($e -and $e.versao -eq "9.9.9") { $ok = $true }
+            }
+            if (-not $ok) { throw "o boot com atualização pendente não instalou a 9.9.9 em 4 min" }
+            if (-not (NoRegistro "guardiao.log" "conferindo antes de entrar no ar")) { throw "não registrou a conferência antes de ligar" }
+            $final = (Get-Content "$cfgDir\config.json" -Raw | ConvertFrom-Json).arquivo_titulo
+            if ($final -ne $antes) { throw "a configuração não sobreviveu à atualização no boot" }
+            $ok = $false; for ($i = 0; $i -lt 30 -and -not $ok; $i++) { if (NoRegistro "atualizacao.log" "versão 9.9.9 ligada") { $ok = $true } else { Start-Sleep 1 } }
+            if (-not $ok) { throw "o ajudante não registrou a conclusão da 9.9.9 em 30 s" }
+            "boot com atualização pendente: 9.9.7 -> 9.9.9 antes de o motor ligar (configuração mantida)"
 
             # 6) desinstalar: nada rodando e nada da atualização sobrando
             Stop-Process -Id $py.Id -Force -ErrorAction SilentlyContinue
